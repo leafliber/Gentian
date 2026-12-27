@@ -5,10 +5,17 @@ cd "$(dirname "$0")/../.."
 unset GENTIAN_HOME
 umask 077
 base=$(mktemp -d)
+base=$(cd "$base" && pwd -P)
 project="gentiancheck$(python3 -c 'import secrets;print(secrets.token_hex(5))')"
+profile=${1:-standalone}
 cleanup() {
     # Only this invocation's randomly named test resources are eligible.
     docker container rm -f "$project-gentian-1" >/dev/null 2>&1 || true
+    if [ "$profile" = "--shared" ]; then
+        docker container rm -f "$project-proxy" >/dev/null 2>&1 || true
+        docker network rm "$project-proxy" >/dev/null 2>&1 || true
+        docker volume rm "$project-stage" >/dev/null 2>&1 || true
+    fi
     docker network rm "${project}_default" >/dev/null 2>&1 || true
     docker volume ls -q --filter "name=^${project}-data-" | while read -r name; do
         case "$name" in "$project"-data-*) docker volume rm "$name" >/dev/null;; esac
@@ -21,27 +28,47 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-git clone --no-local -q . "$base/app"
+git -c safe.directory="$PWD" clone --no-local -q . "$base/app"
 cd "$base/app"
 git config user.email rehearsal@example.invalid
 git config user.name rehearsal
 git remote set-url origin .
 git tag -l | while read -r tag; do git tag -d "$tag" >/dev/null; done
 git tag v0.1.0
-scripts/gentian.py setup
 # The test network has no external route. All checks run inside the container.
-printf '\n    internal: true\n' >> deploy/managed.yaml
-printf 'PROJECT=%s\nAUTO_UPDATE=true\nREQUIRE_SIGNED_TAGS=false\n' "$project" > .gentian/ops.env
+if [ "$profile" = "--shared" ]; then
+    scripts/gentian.py setup --shared
+    docker network create --internal --subnet 172.30.123.0/29 --ip-range 172.30.123.4/30 "$project-proxy"
+    sed 's/^    driver: bridge/    internal: true/' deploy/shared/compose.yaml > "$base/isolated"
+    mv "$base/isolated" deploy/shared/compose.yaml
+    sed "s/^PROJECT=.*/PROJECT=$project/" deploy/shared/ops.env.example > .gentian/ops.env
+    cat > .gentian/site.env <<SITE
+PUBLIC_URL=http://localhost:8080
+ADMIN_ALLOWED_CIDRS=127.0.0.1/32
+TRUSTED_PROXIES=172.30.123.2/32
+GENTIAN_NETWORK=$project-proxy
+SITE
+    test ! -f .gentian/password
+else
+    scripts/gentian.py setup
+    printf '\n    internal: true\n' >> deploy/managed.yaml
+    printf 'PROJECT=%s\nAUTO_UPDATE=true\nREQUIRE_SIGNED_TAGS=false\n' "$project" > .gentian/ops.env
 cat > .gentian/site.env <<'SITE'
 PUBLIC_URL=http://localhost:8080
 PORT=0
 GENTIAN_SUBNET=172.30.122.0/28
 GENTIAN_GATEWAY=172.30.122.1
 SITE
+fi
 scripts/gentian.py deploy
 scripts/gentian.py admin-token > "$base/token"
 test -s "$base/token"
-snap=$(python3 -c 'import json;print(json.load(open(".gentian/last-backup"))["id"])')
+if [ "$profile" = "--shared" ]; then
+    . ./scripts/tests/shared-roundtrip.sh
+    snap="$base/restore/source/opt/gentian"
+else
+    snap=$(python3 -c 'import json;print(json.load(open(".gentian/last-backup"))["id"])')
+fi
 steps=$(find server/migrations -name '*.sql' | wc -l)
 normal=$(printf 'server/migrations/%03d_smoke.sql' "$((steps+2))")
 bad=$(printf 'server/migrations/%03d_fail.sql' "$((steps+3))")

@@ -1,0 +1,10 @@
+calendar.example.com {
+	encode zstd gzip
+	log
+	log_skip /cal/*
+	reverse_proxy gentian-web:8080
+
+	handle_errors {
+		respond "Service temporarily unavailable" {err.status_code}
+	}
+}

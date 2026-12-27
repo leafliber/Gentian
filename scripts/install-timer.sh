@@ -10,7 +10,9 @@ if [ -n "${GENTIAN_HOME:-}" ]; then
     exit 1
 fi
 test -f .gentian/current.json || { echo 'Deploy the service first.' >&2; exit 1; }
-command -v restic >/dev/null
+if ! grep -qx 'PROFILE=shared' .gentian/ops.env; then
+    command -v restic >/dev/null
+fi
 command -v systemctl >/dev/null
 docker compose version >/dev/null
 docker info >/dev/null

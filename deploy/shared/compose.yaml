@@ -1,0 +1,31 @@
+# Overlay for /opt/gentian. Only Caddy publishes ports.
+services:
+  gentian:
+    image: ${GENTIAN_IMAGE:?managed deployment required}
+    user: "10001:10001"
+    ports: !reset []
+    environment:
+      GENTIAN_RELEASE: ${GENTIAN_RELEASE:?managed deployment required}
+    volumes:
+      - type: bind
+        source: ${GENTIAN_DATA:?managed deployment required}
+        target: /data
+        bind:
+          create_host_path: false
+    networks:
+      default: {}
+      proxy_gentian:
+        aliases:
+          - gentian-web
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes: !reset {}
+networks:
+  default:
+    driver: bridge
+  proxy_gentian:
+    external: true
+    name: ${GENTIAN_NETWORK:-proxy_gentian}

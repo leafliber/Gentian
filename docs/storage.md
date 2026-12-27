@@ -1,12 +1,12 @@
 # Gentian 存储与恢复
 
-服务器受管部署请优先使用[自动备份、R2 和灾难恢复](production.md)。下方 Compose 备份卷示例用于本机开发实例。
+服务器受管部署请根据环境选择 [共享备份](shared.md)或[独立备份、R2 和灾难恢复](production.md)。下方 Compose 备份卷示例用于本机开发实例。
 
 打开[运行看板](http://localhost:8080/admin)的「数据存储」，可核对当前根目录、SQLite 主库与辅助文件合计大小，以及两类图片的文件数和大小。统计只计入应用识别的图片，目录中自行放入的其他文件不会列出。
 
 ## 运行时目录
 
-本地 Compose 将命名卷 `gentian-data` 挂至 `/data`。受管部署把各版本独立命名卷挂至同一位置，额外的 `.activated` 只标识当前版本可接收流量，备份不会复制它。实际卷名通常带 Compose 项目前缀。每个实例使用独立的卷，只运行一个写入进程。开发时从 `server/` 执行 `go run .`，默认根目录是 `server/data/`。直接运行程序时可以用环境变量 `DATA_DIR` 指向专用目录，所有命令都读取这个变量。Docker 镜像默认指定 `DATA_DIR=/data`。
+本地 Compose 将命名卷 `gentian-data` 挂至 `/data`。独立部署把各版本命名卷挂至同一位置。共享备份模式使用 `/opt/gentian/data/<版本实例 ID>` 的绑定挂载，备份只导出当前运行版本。两种受管模式下，额外的 `.activated` 只标识当前版本可接收流量，备份不会复制它。实际卷名通常带 Compose 项目前缀。每个实例使用独立的卷，只运行一个写入进程。开发时从 `server/` 执行 `go run .`，默认根目录是 `server/data/`。直接运行程序时可以用环境变量 `DATA_DIR` 指向专用目录，所有命令都读取这个变量。Docker 镜像默认指定 `DATA_DIR=/data`。
 
 ```text
 /data/

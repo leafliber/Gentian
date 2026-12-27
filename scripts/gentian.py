@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import handoff
 from vault import Vault
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,10 +55,20 @@ def read(path, default=None):
     return json.loads(path.read_text()) if path.exists() else default
 
 
-def setup(home):
+def setup(home, shared=False):
+    templates = ROOT / "deploy"
+    if shared:
+        templates /= "shared"
+        if (home / "password").exists() or (home / "repository").exists():
+            raise ValueError("Cannot convert a standalone installation in place")
     for name in ["ops.env", "site.env"]:
         if not (home / name).exists():
-            shutil.copyfile(ROOT / "deploy" / (name + ".example"), home / name)
+            shutil.copyfile(templates / (name + ".example"), home / name)
+    if shared != ("PROFILE=shared" in (home / "ops.env").read_text().splitlines()):
+        raise ValueError("Deployment profile does not match the existing configuration")
+    if shared:
+        print(f"Private configuration: {home}. Backups are managed externally.")
+        return
     password = home / "password"
     if not password.exists():
         if (home / "repository").exists() or (home / "current.json").exists():
@@ -80,7 +91,15 @@ def config(home):
     for flag in ["AUTO_UPDATE", "REQUIRE_SIGNED_TAGS"]:
         if result[flag] not in ("true", "false"):
             raise ValueError("Expected true or false for " + flag)
-    for name in ("ops.env", "site.env", "password"):
+    profile = result.get("PROFILE", "standalone")
+    if profile not in ("standalone", "shared"):
+        raise ValueError("Invalid deployment profile")
+    required = ["ops.env", "site.env"]
+    if profile == "standalone":
+        required.append("password")
+    elif any(k.startswith("R2_") and v for k, v in result.items()):
+        raise ValueError("Only the external backup service should be configured with R2 credentials")
+    for name in required:
         f = home / name
         if f.is_symlink() or f.stat().st_mode & 0o077 or f.stat().st_size == 0:
             raise ValueError(f"{name} must be private and non-empty")
@@ -100,9 +119,11 @@ def stable_tags(listing):
 
 def valid_release(project, release):
     rid = release["id"]
+    bind = release.get("storage") == "bind"
     return (
         re.fullmatch("[a-f0-9]{16}", rid)
-        and release["volume"] == f"{project}-data-{rid}"
+        and release.get("storage", "volume") in ("bind", "volume")
+        and release["volume"] == (f"data/{rid}" if bind else f"{project}-data-{rid}")
         and release["image"] == f"{project}:release-{rid}"
         and re.fullmatch("sha256:[a-f0-9]{64}", release["digest"])
         and re.fullmatch("[a-f0-9]{40,64}", release["commit"])
@@ -114,7 +135,8 @@ class Manager:
         self.home = home
         self.settings = config(home)
         self.project = self.settings["PROJECT"]
-        self.vault = Vault(home, self.settings)
+        self.shared = self.settings.get("PROFILE") == "shared"
+        self.vault = handoff.Handoff(home.parent) if self.shared else Vault(home, self.settings)
         self.current = home / "current.json"
         self.journal = home / "transaction.json"
         self.failure = home / "failed.json"
@@ -124,11 +146,59 @@ class Manager:
         self.releases = home / "releases"
         self.releases.mkdir(exist_ok=True)
         self.live = read(self.current)
-        if self.live and not valid_release(self.project, self.live):
+        if self.live and not self.valid(self.live):
             raise ValueError("Inconsistent project or state, refusing to deploy")
+
+    def valid(self, release):
+        return valid_release(self.project, release) and (
+            (release.get("storage") == "bind") == self.shared
+        )
 
     def envfile(self, release):
         return self.releases / (release["id"] + ".env")
+
+    def directory(self, release):
+        if not self.shared or not self.valid(release):
+            raise ValueError("Invalid bind mount")
+        return self.home.parent / release["volume"]
+
+    def check_storage(self, release):
+        if self.shared:
+            path = self.directory(release)
+            owner = self.envfile(release).with_suffix(".bind")
+            if (
+                path.resolve() != path
+                or not path.is_dir()
+                or read(owner) != {"id": release["id"], "inode": path.stat().st_ino}
+            ):
+                raise RuntimeError("Missing or unexpected Gentian data directory")
+        else:
+            run("docker", "volume", "inspect", release["volume"], stdout=subprocess.DEVNULL)
+
+    def create_storage(self, release):
+        if self.shared:
+            path = self.directory(release)
+            handoff.private_dir(path.parent)
+            path.mkdir(mode=0o700)
+            if os.geteuid() == 0:
+                os.chown(path, 10001, 10001)
+            save(
+                self.envfile(release).with_suffix(".bind"),
+                {
+                    "id": release["id"],
+                    "inode": path.stat().st_ino,
+                },
+            )
+        else:
+            run(
+                "docker",
+                "volume",
+                "create",
+                "--label",
+                "gentian.release=" + release["id"],
+                release["volume"],
+                stdout=subprocess.DEVNULL,
+            )
 
     def compose(self, release, *args, **options):
         # Keep the previous release's exact configuration available for rollback.
@@ -142,6 +212,10 @@ class Manager:
             GENTIAN_VOLUME=release["volume"],
             GENTIAN_RELEASE=release["id"],
         )
+        overlay = "deploy/managed.yaml"
+        if self.shared:
+            overlay = "deploy/shared/compose.yaml"
+            env["GENTIAN_DATA"] = str(self.directory(release))
         return run(
             "docker",
             "compose",
@@ -152,13 +226,17 @@ class Manager:
             "-f",
             "compose.yaml",
             "-f",
-            "deploy/managed.yaml",
+            overlay,
             *args,
             env=env,
             **options,
         )
 
     def offline(self, release, command, **options):
+        mount = "type=volume,src=" + release["volume"]
+        if self.shared:
+            self.check_storage(release)
+            mount = "type=bind,src=" + str(self.directory(release))
         return run(
             "docker",
             "run",
@@ -174,7 +252,7 @@ class Manager:
             "--env",
             "GENTIAN_RELEASE=" + release["id"],
             "--mount",
-            "type=volume,src=" + release["volume"] + ",dst=/data",
+            mount + ",dst=/data",
             release["image"],
             command,
             **options,
@@ -192,23 +270,29 @@ class Manager:
         if not self.live:
             raise ValueError("Deploy the first version first")
         self.check_image(self.live)
-        cid = self.compose(self.live, "ps", "-q", "gentian", capture=True)
+        return self.check_running(self.live)
+
+    def check_running(self, release):
+        cid = self.compose(release, "ps", "-q", "gentian", capture=True)
         if not cid:
             raise RuntimeError("Managed instance is not running")
-        actual = run(
-            "docker",
-            "inspect",
-            "-f",
-            '{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}',
-            cid,
-            capture=True,
-        )
-        if actual != self.live["digest"] + " " + self.live["volume"]:
+        actual = run("docker", "inspect", "-f", "{{.Image}} {{json .Mounts}}", cid, capture=True)
+        digest, raw = actual.split(" ", 1)
+        mounts = json.loads(raw)
+        if self.shared:
+            self.check_storage(release)
+            handoff.check_bind(mounts, self.directory(release))
+        elif not any(
+            m["Destination"] == "/data" and m.get("Name") == release["volume"] for m in mounts
+        ):
+            raise RuntimeError("Unexpected running volume, refusing to switch")
+        if digest != release["digest"]:
             raise RuntimeError("Unexpected running image or volume, refusing to switch")
+        return cid
 
     def start(self, release):
         self.check_image(release)
-        run("docker", "volume", "inspect", release["volume"], stdout=subprocess.DEVNULL)
+        self.check_storage(release)
         self.compose(
             release,
             "up",
@@ -222,10 +306,11 @@ class Manager:
             "gentian",
             timeout=210,
         )
+        self.check_running(release)
         self.execute(release, "probe", timeout=65)
 
-    def capture(self, stage, kind):
-        self.check_live()
+    def capture(self, stage, kind, destination=None):
+        cid = self.check_live()
         self.vault.ensure()
         shutil.copyfile(self.envfile(self.live), stage / "site.env")
         run("docker", "image", "save", "--output", stage / "image.tar", self.live["image"])
@@ -236,16 +321,34 @@ class Manager:
                 self.offline(self.live, "snapshot", stdout=out)
             else:
                 self.execute(self.live, "snapshot", stdout=out)
-        ident = self.vault.backup(stage, self.live, kind)
-        self.pending.touch()
+        if self.shared:
+            ident = self.vault.backup(stage, self.live, kind, destination)
+            if kind == "stage":
+                # Match the two inventory records in the external backup service.
+                run("docker", "inspect", "-f", "{{.Name}} {{.Config.Image}} {{.Image}}", cid)
+                run(
+                    "docker",
+                    "image",
+                    "inspect",
+                    "-f",
+                    "{{.Id}} {{json .RepoDigests}}",
+                    self.live["digest"],
+                )
+            else:
+                print("Verified local recovery point:", ident)
+        else:
+            ident = self.vault.backup(stage, self.live, kind)
+            self.pending.touch()
         save(self.last, {"id": ident, "time": int(time.time()), "release": self.live["id"]})
         return ident
 
-    def backup(self, kind):
+    def backup(self, kind, destination=None):
         with tempfile.TemporaryDirectory(dir=self.work) as stage:
-            self.capture(Path(stage), kind)
+            self.capture(Path(stage), kind, destination)
 
     def sync(self):
+        if self.shared:
+            raise ValueError("Synchronization belongs to the external backup service")
         self.pending.touch()
         self.vault.sync_and_prune()
         (self.home / "last-sync").touch()
@@ -275,31 +378,44 @@ class Manager:
 
     def allocate(self, commit, tag):
         rid = secrets.token_hex(8)
-        return {
+        release = {
             "version": tag,
             "commit": commit,
             "id": rid,
             "image": f"{self.project}:release-{rid}",
             "volume": f"{self.project}-data-{rid}",
         }
+        if self.shared:
+            release.update(storage="bind", volume="data/" + rid)
+        return release
 
     def discard(self, release):
-        if not release or not valid_release(self.project, release):
+        if not release or not self.valid(release):
             return
         if self.live and release["id"] == self.live["id"]:
             raise RuntimeError("Refusing to remove active volume")
         # Retire only a volume created by this manager and only after activation.
-        names = run(
-            "docker",
-            "volume",
-            "ls",
-            "-q",
-            "--filter",
-            "label=gentian.release=" + release["id"],
-            capture=True,
-        ).splitlines()
-        if release["volume"] in names:
-            run("docker", "volume", "rm", release["volume"])
+        if self.shared:
+            marker = self.envfile(release).with_suffix(".bind")
+            if marker.exists():
+                self.check_storage(release)
+                path = self.directory(release)
+                if run("docker", "ps", "-q", "--filter", "volume=" + str(path), capture=True):
+                    raise RuntimeError("Retired bind mount is still in use")
+                shutil.rmtree(path)
+                marker.unlink()
+        else:
+            names = run(
+                "docker",
+                "volume",
+                "ls",
+                "-q",
+                "--filter",
+                "label=gentian.release=" + release["id"],
+                capture=True,
+            ).splitlines()
+            if release["volume"] in names:
+                run("docker", "volume", "rm", release["volume"])
         run("docker", "image", "rm", release["image"], stdout=subprocess.DEVNULL)
         self.envfile(release).unlink(missing_ok=True)
 
@@ -308,13 +424,13 @@ class Manager:
         if not txn:
             return
         candidate = txn["candidate"]
-        if not valid_release(self.project, candidate):
+        if not self.valid(candidate):
             raise RuntimeError("Invalid transaction record")
         committed = self.live == candidate
         if not committed and txn.get("activating"):
             # The host may have lost power just after the container accepted
             # activation. The volume marker is authoritative at this boundary.
-            run("docker", "volume", "inspect", candidate["volume"], stdout=subprocess.DEVNULL)
+            self.check_storage(candidate)
             status = self.offline(candidate, "activation", capture=True)
             if status not in {"active", "waiting"}:
                 raise RuntimeError("Cannot determine release activation, both copies retained")
@@ -354,7 +470,7 @@ class Manager:
         print("Active:", self.live["version"], self.live["commit"][:12], flush=True)
 
     def switch(self, candidate, restored=None):
-        if not valid_release(self.project, candidate):
+        if not self.valid(candidate):
             raise ValueError("Invalid candidate")
         if self.live:
             self.check_live()
@@ -371,7 +487,22 @@ class Manager:
                 raise RuntimeError("Existing Compose project without matching state")
         source = restored / "site.env" if restored else self.home / "site.env"
         shutil.copyfile(source, self.envfile(candidate))
-        self.compose(candidate, "config", "--quiet")
+        if self.shared:
+            # Fail closed before stopping the previous release on a missing
+            # Caddy network or a Compose implementation ignoring !reset.
+            cfg = json.loads(self.compose(candidate, "config", "--format", "json", capture=True))
+            service = cfg["services"]["gentian"]
+            if service.get("ports"):
+                raise ValueError("Shared deployments must not publish a host port")
+            run(
+                "docker",
+                "network",
+                "inspect",
+                cfg["networks"]["proxy_gentian"]["name"],
+                stdout=subprocess.DEVNULL,
+            )
+        else:
+            self.compose(candidate, "config", "--quiet")
         txn = {
             "candidate": candidate,
             "old": self.live,
@@ -380,15 +511,7 @@ class Manager:
         }
         save(self.journal, txn)
         try:
-            run(
-                "docker",
-                "volume",
-                "create",
-                "--label",
-                "gentian.release=" + candidate["id"],
-                candidate["volume"],
-                stdout=subprocess.DEVNULL,
-            )
+            self.create_storage(candidate)
             with tempfile.TemporaryDirectory(dir=self.work) as temp:
                 if self.live:
                     self.capture(Path(temp), "pre-update")
@@ -473,7 +596,7 @@ class Manager:
         with tempfile.TemporaryDirectory(dir=self.work) as stage:
             stage = Path(stage)
             old = self.vault.restore(ident, stage, remote)
-            if not valid_release(self.project, old):
+            if not self.valid(old):
                 raise ValueError("Archive does not belong to this project")
             run("docker", "image", "load", "--input", stage / "image.tar")
             self.check_image(old)
@@ -487,7 +610,7 @@ class Manager:
             if self.settings["AUTO_UPDATE"] == "true":
                 self.update()
         finally:
-            if self.live and not self.journal.exists():
+            if not self.shared and self.live and not self.journal.exists():
                 last = read(self.last, {})
                 if last.get("release") != self.live["id"] or time.time() - last.get("time", 0) >= 86400:
                     self.backup("daily")
@@ -511,6 +634,7 @@ def main():
             "update",
             "maintain",
             "backup",
+            "stage",
             "restore",
             "snapshots",
             "sync",
@@ -520,9 +644,14 @@ def main():
     )
     parser.add_argument("snapshot", nargs="?")
     parser.add_argument("--remote", action="store_true")
+    parser.add_argument(
+        "--shared", action="store_true", help="use an existing Caddy proxy and external backup service"
+    )
     args = parser.parse_args()
-    if (args.command == "restore") != bool(args.snapshot):
-        parser.error("restore requires a snapshot ID or latest")
+    if (args.command in ("restore", "stage")) != bool(args.snapshot):
+        parser.error("restore requires a recovery point, stage requires $STAGE/opt/gentian")
+    if args.shared and args.command != "setup":
+        parser.error("--shared is only for setup")
     if args.remote and args.command not in ("snapshots", "restore"):
         parser.error("--remote applies to snapshots or restore")
     os.umask(0o077)
@@ -531,19 +660,27 @@ def main():
     if HOME.stat().st_mode & 0o077:
         raise ValueError("GENTIAN_HOME must be private (0700)")
     with (HOME / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # The central backup owns an outer timeout. Wait out a concurrent
+        # deployment instead of losing the daily backup for every service.
+        flags = 0 if args.command in ("stage", "maintain") else fcntl.LOCK_NB
+        fcntl.flock(lock, fcntl.LOCK_EX | flags)
         if args.command == "setup":
-            setup(HOME)
+            setup(HOME, args.shared)
             return
         m = Manager(HOME)
+        if args.command == "stage" and (not m.shared or HOME != ROOT / ".gentian"):
+            parser.error("stage requires a shared installation under the project root")
+        if m.shared and (args.command == "sync" or args.remote):
+            parser.error("use the external Restic service for remote operations")
         if args.command == "status":
             print(
                 json.dumps(
                     {
                         "current": m.live,
+                        "profile": m.settings.get("PROFILE", "standalone"),
                         "previous": read(HOME / "previous.json"),
                         "backup": read(m.last),
-                        "syncPending": m.pending.exists(),
+                        "syncPending": None if m.shared else m.pending.exists(),
                         "failed": read(m.failure),
                         "inProgress": m.journal.exists(),
                     },
@@ -565,6 +702,11 @@ def main():
         if m.work.exists():
             shutil.rmtree(m.work)
         m.work.mkdir()
+        if args.command == "stage":
+            if m.journal.exists():
+                raise RuntimeError("Interrupted release, run maintain before taking a snapshot")
+            m.backup("stage", Path(args.snapshot))
+            return
         m.recover()
         if args.command == "maintain":
             m.maintain()
@@ -581,11 +723,12 @@ def main():
             m.update()
         if (
             args.command in ("deploy", "restore", "update", "apply")
+            and not m.shared
             and m.live
             and read(m.last, {}).get("release") != m.live["id"]
         ):
             m.backup("daily")
-        if m.pending.exists() or args.command == "sync":
+        if not m.shared and (m.pending.exists() or args.command == "sync"):
             m.sync()
 
 
