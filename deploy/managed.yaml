@@ -1,8 +1,12 @@
 # Applied on top of compose.yaml by scripts/gentian.py.
 services:
   gentian:
+    build: !reset null
+    mem_limit: ${GENTIAN_MEMORY_LIMIT:-512m}
+    memswap_limit: ${GENTIAN_MEMORY_LIMIT:-512m}
     image: ${GENTIAN_IMAGE:?managed deployment required}
     environment:
+      GOMEMLIMIT: ${GENTIAN_GO_MEMORY_LIMIT:-360MiB}
       GENTIAN_RELEASE: ${GENTIAN_RELEASE:?managed deployment required}
     logging:
       driver: local

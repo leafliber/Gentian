@@ -154,6 +154,10 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(list(cfg["services"]), ["gentian"])
         svc = cfg["services"]["gentian"]
         self.assertFalse(svc.get("ports"))
+        self.assertFalse(svc.get("build"))
+        self.assertEqual(int(svc["mem_limit"]), 512 * 1024 * 1024)
+        self.assertEqual(svc["mem_limit"], svc["memswap_limit"])
+        self.assertEqual(svc["environment"]["GOMEMLIMIT"], "360MiB")
         self.assertEqual(svc["volumes"][0]["source"], str(self.m.directory(self.release)))
         self.assertEqual(svc["networks"]["proxy_gentian"]["aliases"], ["gentian-web"])
         self.assertTrue(cfg["networks"]["proxy_gentian"]["external"])

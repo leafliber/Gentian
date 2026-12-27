@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import json
+from http.client import HTTPException
 import os
 import re
 import secrets
@@ -13,9 +14,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import handoff
+import images
 from vault import Vault
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,31 +77,6 @@ def setup(home, shared=False):
             raise RuntimeError("Restore the original restic password before continuing")
         password.write_text(secrets.token_urlsafe(48) + "\n")
     print(f"Private configuration: {home}. Store the password file separately before deploying.")
-
-
-def module_proxy_args(value):
-    """Keep the Go toolchain defaults unless the deployment selects a mirror."""
-    if not value:
-        return []
-    # Build arguments may appear in logs and image provenance. Never pass
-    # credentials or the rest of the host configuration through to Docker.
-    sources = re.split(r"[,|]", value)
-    for i, source in enumerate(sources):
-        if source == "direct" and i == len(sources) - 1:
-            continue
-        try:
-            url = urlsplit(source)
-            if (
-                source.startswith("https://")
-                and url.hostname
-                and url.port != 0
-                and not re.search(r"[\s@?#\\]", source)
-            ):
-                continue
-        except ValueError:
-            pass
-        raise ValueError("GOPROXY requires HTTPS mirrors without credentials or query strings")
-    return ["--build-arg", "GOPROXY=" + value]
 
 
 def config(home):
@@ -380,30 +356,6 @@ class Manager:
         (self.home / "last-sync").touch()
         self.pending.unlink(missing_ok=True)
 
-    def build(self, commit, tag):
-        proxy_args = module_proxy_args(self.settings.get("GOPROXY"))
-        release = self.allocate(commit, tag)
-        print(f"Building {tag} {commit[:12]} from committed files", flush=True)
-        with tempfile.TemporaryFile(dir=self.work) as source:
-            run("git", "archive", commit, "Dockerfile", ".dockerignore", "server", "web", stdout=source)
-            source.seek(0)
-            run(
-                "docker",
-                "build",
-                "--build-arg",
-                "GENTIAN_VERSION=" + tag + "-" + commit[:12],
-                *proxy_args,
-                "--tag",
-                release["image"],
-                "-",
-                stdin=source,
-                timeout=3600,
-            )
-        release["digest"] = run(
-            "docker", "image", "inspect", "-f", "{{.Id}}", release["image"], capture=True
-        )
-        return release
-
     def allocate(self, commit, tag):
         rid = secrets.token_hex(8)
         release = {
@@ -574,8 +526,15 @@ class Manager:
         if not tag:
             tags = run("git", "tag", "--points-at", commit, capture=True).splitlines()
             versions = [t for t in tags if VERSION.fullmatch(t)]
-            tag = max(versions, key=lambda t: tuple(map(int, t[1:].split("."))), default="local")
-        self.switch(self.build(commit, tag))
+            if not versions:
+                raise ValueError("Check out a stable vX.Y.Z tag with GitHub Release assets first")
+            tag = max(versions, key=lambda t: tuple(map(int, t[1:].split("."))))
+            if self.settings["REQUIRE_SIGNED_TAGS"] == "true":
+                run("git", "verify-tag", "refs/tags/" + tag)
+        release = self.allocate(commit, tag)
+        images.install(run, self.work, release)
+        self.check_image(release)
+        self.switch(release)
 
     def apply(self):
         """Apply new settings to the running image even if HEAD is older."""
@@ -765,5 +724,5 @@ if __name__ == "__main__":
         main()
     except BlockingIOError:
         sys.exit("Another maintenance task holds the lock")
-    except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, OSError, HTTPException, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"Maintenance failed: {error}")

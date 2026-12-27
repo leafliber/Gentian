@@ -26,38 +26,6 @@ class ManagerTests(unittest.TestCase):
         listing = "\n".join(sha + " refs/tags/" + t for t in tags)
         self.assertEqual([t[1] for t in gentian.stable_tags(listing)], tags[:2])
 
-    def test_module_proxy_build_argument(self):
-        proxy = "https://mirror.example.org:443/go|https://proxy.golang.org,direct"
-        self.assertEqual(gentian.module_proxy_args(None), [])
-        self.assertEqual(gentian.module_proxy_args(""), [])
-        with (self.home / "ops.env").open("a") as f:
-            f.write(f"GOPROXY={proxy}\nR2_SECRET_ACCESS_KEY=unrelated-fixture\n")
-        manager = gentian.Manager(self.home)
-        manager.work.mkdir()
-        with patch.object(gentian, "run") as run:
-            manager.build("b" * 40, "v1.2.3")
-        args = run.call_args_list[1].args
-        self.assertEqual(args[:2], ("docker", "build"))
-        self.assertIn(("--build-arg", "GOPROXY=" + proxy), list(zip(args, args[1:])))
-        self.assertNotIn("unrelated-fixture", str(run.call_args_list))
-
-    def test_invalid_module_proxy_stops_before_docker(self):
-        for value in (
-            "https://user:password@mirror.example",
-            "https://mirror.example?token=secret",
-            "https://example.org:invalid",
-            "http://mirror.example",
-            "https://mirror.example|",
-            "https://mirror.example/ bad",
-            "direct,https://mirror.example",
-        ):
-            with self.subTest(value=value), patch.object(gentian, "run") as run:
-                self.manager.settings["GOPROXY"] = value
-                with self.assertRaises(ValueError) as error:
-                    self.manager.build("b" * 40, "v1.2.3")
-                self.assertNotIn(value, str(error.exception))
-                run.assert_not_called()
-
     def test_cloud_endpoint(self):
         settings = {
             "R2_ACCOUNT_ID": "a" * 32,

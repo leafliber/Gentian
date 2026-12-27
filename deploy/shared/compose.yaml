@@ -1,10 +1,14 @@
 # Overlay for /opt/gentian. Only Caddy publishes ports.
 services:
   gentian:
+    build: !reset null
+    mem_limit: ${GENTIAN_MEMORY_LIMIT:-512m}
+    memswap_limit: ${GENTIAN_MEMORY_LIMIT:-512m}
     image: ${GENTIAN_IMAGE:?managed deployment required}
     user: "10001:10001"
     ports: !reset []
     environment:
+      GOMEMLIMIT: ${GENTIAN_GO_MEMORY_LIMIT:-360MiB}
       GENTIAN_RELEASE: ${GENTIAN_RELEASE:?managed deployment required}
     volumes:
       - type: bind

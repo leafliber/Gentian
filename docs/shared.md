@@ -7,14 +7,14 @@
 使用 Linux、systemd、Git、Docker Engine、Compose 2.24.4+、支持 `log_skip` 的 Caddy 和带 sqlite3 的 Python 3.10+。下面以 root 管理的 `/opt/gentian` 为例。部署账号需要能创建由 UID 10001 持有的目录。只有受信任的维护者应能写入仓库和配置。
 
 ```sh
-git clone https://github.com/leafliber/Gentian.git /opt/gentian
+git clone --branch v0.1.4 https://github.com/leafliber/Gentian.git /opt/gentian
 cd /opt/gentian
 ./scripts/gentian.py setup --shared
 ```
 
 - 将 `.gentian/site.env` 的 `PUBLIC_URL` 和 `VAPID_CONTACT` 改为自己的实际域名，配置管理来源 `ADMIN_ALLOWED_CIDRS`，按需填写 SMTP。示例默认只允许回环地址访问后台。
 - 检查 `.gentian/ops.env` 中的项目名、自动更新与签名检查选项。首次部署后保持项目名不变。`.gentian/` 存放配置、版本记录和锁，请保持其私有权限。
-- 如果构建环境连接默认 Go 下载源超时，可在 `.gentian/ops.env` [配置 Go 依赖镜像](production.md#go-依赖下载)。首次部署与定时更新共用该设置。
+- 将示例标签换成 [Releases](https://github.com/leafliber/Gentian/releases) 中需要安装的稳定版本。服务器自动下载对应架构的 Docker 归档，详见[镜像分发与资源限制](production.md#镜像分发与资源限制)。
 - 为 Caddy 和 Gentian 建立专用的外部网络。下面的地址仅作示范，请避开主机已有网段。动态地址池预留了 `.2` 给 Caddy。Gentian 通过另一个默认网桥访问外部服务。
 
 ```sh
@@ -66,7 +66,7 @@ test -s "$STAGE/opt/gentian/manifest.json"
 
 ## 更新与恢复
 
-维护定时器每约 15 分钟检查 `origin` 的稳定标签。详细规则见[升级与回滚](production.md#发布与失败回滚)。`data/<实例 ID>/` 挂载到 `/data`，保留当前和上一版本。更新前会短暂停写，生成并验证 `backups/pre-update/`。新版本激活前的检查失败时，自动恢复原镜像、配置和目录。`apply` 应用站点设置，`backup` 更新本机 `backups/manual/`。自动更新仅构建应用源码，宿主机脚本变更需另行核对。
+维护定时器每约 15 分钟检查 `origin` 的稳定标签。详细规则见[升级与回滚](production.md#发布与失败回滚)。`data/<实例 ID>/` 挂载到 `/data`，保留当前和上一版本。更新前会短暂停写，生成并验证 `backups/pre-update/`。新版本激活前的检查失败时，自动恢复原镜像、配置和目录。`apply` 应用站点设置，`backup` 更新本机 `backups/manual/`。自动更新只加载经过校验的应用镜像，宿主机脚本变更需另行核对。
 
 ```sh
 ./scripts/gentian.py snapshots

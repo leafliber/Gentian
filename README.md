@@ -10,9 +10,11 @@
 
 ## 服务器部署
 
+从 [GitHub Releases](https://github.com/leafliber/Gentian/releases) 选择稳定标签，检出对应版本的管理脚本。自 `v0.1.4` 起，首次部署和自动更新都直接下载 Linux AMD64 或 ARM64 的 Docker 归档，校验 SHA-256、Git 提交、版本和架构。校验失败会中止操作。服务器无需安装 Go、Node.js 或构建镜像。
+
 已有 Caddy 和统一 Restic 任务的服务器可以按[共享备份部署指南](docs/shared.md)执行 `./scripts/gentian.py setup --shared`。应用通过专用网络接受代理请求，备份任务在加密上传前调用在线导出命令。
 
-其他服务器可以采用[独立部署与恢复流程](docs/production.md)，请将示例域名 `https://calendar.example.com` 改为自己的站点。宿主机定时检查稳定 Git 标签，在本机构建，升级前备份并校验。通过健康检查才开放写入，失败自动恢复原镜像与原数据卷。支持本地加密备份和 Cloudflare R2。请不要同时在同一个端口启动下面的开发实例。
+其他服务器可以采用[独立部署与恢复流程](docs/production.md)，请将示例域名 `https://calendar.example.com` 改为自己的站点。宿主机定时检查稳定 Git 标签，升级前备份并校验。通过健康检查才开放写入，失败自动恢复原镜像与原数据卷。支持本地加密备份和 Cloudflare R2。请不要同时在同一个端口启动下面的开发实例。
 
 ## 本地启动
 

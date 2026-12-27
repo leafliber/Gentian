@@ -6,11 +6,16 @@
 
 ## 首次部署
 
-准备 Linux、systemd、Git、Python 3.10+、Docker Engine、Compose v2 和 Restic 0.17 或更高版本。用同一个部署账号管理仓库、Docker 和计划任务。该账号应能无交互读取 Git 的 `origin`，私有仓库可以配置只读部署密钥。建议使用独立目录、本地持久磁盘以及与生产机分开的备份位置。
+准备 Linux、systemd、Git、Python 3.10+、Docker Engine、Compose v2.24.4+ 和 Restic 0.17 或更高版本。用同一个部署账号管理仓库、Docker 和计划任务。该账号应能无交互读取 Git 的 `origin` 并下载公开 GitHub Releases 附件。请使用独立目录、本地持久磁盘以及与生产机分开的备份位置。
 
-以下命令均在项目根目录运行。受管部署从 **本地 Git 已提交版本** 构建。第一次将项目放到服务器时要带上完整的 Git 历史和标签。不要将本机的 `.gentian/`、开发数据和凭据提交到仓库。正式部署和开发 Compose 分别使用独立的项目名和数据卷，不要让二者占用同一端口。
+从 [Releases](https://github.com/leafliber/Gentian/releases) 选取提供 Docker 归档的稳定版本。首次部署请保留完整 Git 历史和标签。下例使用首个提供预构建镜像的版本。
 
-联网安装可以执行 `git clone https://github.com/leafliber/Gentian.git gentian`，然后进入 `gentian/`。若从本地 Git 包安装，构建时仍需联网下载依赖。暂无远端时，在初始化后将 `.gentian/ops.env` 中的 `AUTO_UPDATE` 设为 `false`，定时备份仍然运行。
+```sh
+git clone --branch v0.1.4 https://github.com/leafliber/Gentian.git gentian
+cd gentian
+```
+
+以下命令均在项目根目录运行。不要将本机的 `.gentian/`、开发数据和凭据提交到仓库。正式部署和开发 Compose 使用独立的项目名和数据卷，请勿让二者同时占用同一端口。
 
 1. 初始化配置目录。
 
@@ -33,17 +38,14 @@ restic version
 
 管理令牌仅在私有终端读取。通过 `/admin/settings` 配置并测试 Responses 模型。全新服务器使用独立的站点密钥和数据库。如需重建已有服务，先按「整机恢复」恢复快照，跳过空站部署。配置 LLM 后可执行 `./scripts/gentian.py backup` 立即备份，不必等待下一次定时任务。
 
-## Go 依赖下载
+## 镜像分发与资源限制
 
-独立部署和共享备份模式都能在宿主机的 `.gentian/ops.env` 设置 `GOPROXY`。未设置时沿用 Go 工具链的默认值。若 Docker 构建在 `go mod download` 超时，先确认构建网络可访问的受信任 HTTPS 镜像，再把下例的首个地址替换为该镜像。配置文件中无需引号。
+自 `v0.1.4` 起，受管部署没有本地构建步骤。脚本根据 Docker 服务端架构选择 `gentian-vX.Y.Z-linux-amd64.tar.gz` 或 `gentian-vX.Y.Z-linux-arm64.tar.gz`。它从 GitHub 仓库 `origin` 的同名 Release 下载 `SHA256SUMS` 和镜像包，核对文件摘要、版本、提交、架构和入口，拒绝含镜像标签的包。导入后核对 Docker 返回的镜像 ID，再给当前项目分配唯一标签。临时下载完成后清理。下载或验证失败时不会在服务器编译。
 
-```dotenv
-GOPROXY=https://mirror.example.org|https://proxy.golang.org,direct
-```
-
-按 [Go 模块代理规则](https://go.dev/ref/mod#environment-variables)，竖线允许超时等错误触发下一个下载源，逗号仅在 HTTP 404 或 410 时切换。配置在下一次 `deploy` 或自动更新构建时读取，保留 `go.sum` 校验并执行 `go mod verify`。这项设置只传给 Docker 构建阶段。请勿填写密码、令牌或含凭据的 URL，构建参数可能出现在日志中。
-
-管理脚本从 Git 提交构建镜像。只编辑工作树中的 Dockerfile 不会改变构建内容。已有服务器需将宿主机维护脚本和构建版本一并更新到支持该选项的版本。
+- 旧服务器先停用已有维护定时器，确认没有运行中的发布。通过 Git 检出对应版本的管理脚本，保留 `.gentian/`、数据目录和恢复点。删除 `ops.env` 中不再使用的 `GOPROXY` 行。若已部署过，请核对状态后执行 `./scripts/gentian.py update`，首次部署用 `deploy`。检查完成后再次运行 `./scripts/install-timer.sh`。
+- 受管服务默认限制内存 512 MiB，容器内存加交换空间的总额度也设为 512 MiB。Go 软目标为 360 MiB。在 `.gentian/site.env` 中通过 `GENTIAN_MEMORY_LIMIT` 与 `GENTIAN_GO_MEMORY_LIMIT` 修改，再执行 `apply`。软目标应为其他开销留出余量。监控容器内存，尤其是大量图片入库时。
+- 若主机不能直接下载附件，可将从可信发布页取得的清单和对应镜像包放入 `/path/to/assets/vX.Y.Z/`，检出同一版本后执行 `GENTIAN_RELEASE_DIR=/path/to/assets ./scripts/gentian.py deploy`。使用相同的校验步骤。离线主机请关闭 `AUTO_UPDATE`。校验清单和归档来自同一发布渠道，摘要用于检查完整性。请保护仓库、标签和发布权限。
+- 本地开发仍可手动从源码构建。小内存服务器请使用受管脚本，避免直接执行 `docker compose up --build`。
 
 ## 域名和管理入口
 
@@ -84,7 +86,7 @@ R2_JURISDICTION=
 | 校验 | 先写入本机 Restic 加密仓库，再恢复到独立目录并核对文件摘要。备份或校验失败时禁止继续切换版本 |
 | 远端 | 本地成功后增量复制到 R2 并核对最新快照。远端故障不撤回已上线的健康应用，保留待同步标记并自动重试，暂缓清理。可能有一段时间最新备份只在本机 |
 | 保留 | 按项目保留最近 5 份、7 个日备份、4 个周备份、6 个月备份的并集。每周检查仓库并清理无引用数据。详见 [Restic 保留规则](https://restic.readthedocs.io/en/stable/060_forget.html) |
-| 存储空间 | 宿主机需容纳当前和上一版卷、构建缓存、本地加密仓库以及校验用临时副本。受限目录 `.gentian/work/` 在备份时会暂存明文，建议使用加密磁盘。正常结束自动删除，中断残留在下次维护时清理 |
+| 存储空间 | 宿主机需容纳当前和上一版镜像与卷、下载的归档、本地加密仓库以及校验用临时副本。受限目录 `.gentian/work/` 在备份时会暂存明文，建议使用加密磁盘。正常结束自动删除，中断残留在下次维护时清理 |
 
 日常运维命令如下。
 
@@ -101,9 +103,9 @@ journalctl -u gentian-maintenance.service -n 100 --no-pager
 
 ## 发布与失败回滚
 
-1. 维护者先让目标提交通过 [CI](../.github/workflows/ci.yml)，再发布稳定 Git 标签，例如 `v0.1.2`。CI 测试前后端、迁移、加密恢复并构建 AMD64 和 ARM64 OCI 镜像。它不会上传镜像，服务器从 Git 源代码构建所需架构。建议限制稳定标签的创建权限。定时器依据标签判断发布，无法单独核实远端 CI 状态。
+1. 维护者先把提交推到 `main`，等 [CI](../.github/workflows/ci.yml) 完成前后端测试、双架构构建和恢复演练，再对同一提交推送稳定标签。自动[发布任务](../.github/workflows/release.yml)复核这个提交的 CI 结果并生成两份 Linux 镜像包和校验清单，直接发布到 GitHub Releases。请限制稳定标签的创建权限。若提前创建标签，请在 CI 成功后重跑发布任务。
 2. 定时器读取 `origin`，只选择数字版本最高的 `vX.Y.Z`，忽略预发布标签，要求更新提交是当前提交的后代。服务器本地工作树保持不变。若已为部署账号配好签名验证，可设 `REQUIRE_SIGNED_TAGS=true` 强制核对签名标签。设置 `AUTO_UPDATE=false` 可仅保留定时备份。手动执行 `update` 仍可检查发布。
-3. 服务继续运行时构建新镜像。构建成功后固定当前镜像和配置、停写并备份，克隆到新卷。新版本自动迁移并校验，检查首页、Service Worker、游戏和日历接口。验证期间外部访问暂时不可用，解析和投递工作线程尚未启动。
+3. 服务继续运行时下载和校验镜像。若标签已存在但附件尚未发布，下次检查会重试。导入成功后固定当前镜像和配置、停写并备份，克隆到新卷。新版本自动迁移并校验，检查首页、Service Worker、游戏和日历接口。验证期间外部访问暂时不可用，解析和投递工作线程尚未启动。
 4. 激活前失败会恢复原镜像、原配置、原卷，记录失败提交并跳过重复尝试。发布修复提交和新标签即可继续。下载或备份等临时失败在后续维护时重试。宿主机意外中断后按事务记录和卷内激活标记恢复，无法确定激活状态时保留双方数据。
 5. 成功后保留上一版卷和镜像。开放写入后发生的普通运行故障由 Docker 重启处理，系统不会自行覆盖新增订阅或撤回已发通知。需要回退已上线的数据时，应按下节选定快照并确认恢复点后的数据损失。
 6. 发布控制程序、Compose 模板和 systemd 单元位于宿主机。应用标签不会直接执行远端提交里的宿主机维护脚本。若发布说明要求更新这些文件，先核对变更，再更新宿主机检出版本，并重新运行安装定时器脚本。

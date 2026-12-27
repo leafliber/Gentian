@@ -34,7 +34,12 @@ git config user.email rehearsal@example.invalid
 git config user.name rehearsal
 git remote set-url origin .
 git tag -l | while read -r tag; do git tag -d "$tag" >/dev/null; done
-git tag v0.1.0
+export GENTIAN_RELEASE_DIR="$base/assets"
+package_tag() {
+    git tag "$1"
+    python3 scripts/package_images.py "$1" "$GENTIAN_RELEASE_DIR" --native
+}
+package_tag v0.1.0
 # The test network has no external route. All checks run inside the container.
 if [ "$profile" = "--shared" ]; then
     scripts/gentian.py setup --shared
@@ -75,7 +80,7 @@ bad=$(printf 'server/migrations/%03d_fail.sql' "$((steps+3))")
 printf 'CREATE TABLE rehearsal(id INTEGER PRIMARY KEY);\n' > "$normal"
 git add "$normal"
 git commit -qm 'Test successful upgrade'
-git tag v0.1.1
+package_tag v0.1.1
 scripts/gentian.py maintain
 grep -q 'v0.1.1' .gentian/current.json
 scripts/gentian.py apply
@@ -92,7 +97,7 @@ p.write_text(text.replace(target, target + '\n if buildVersion != "" { return fm
 PY
 git add server/release.go "$bad"
 git commit -qm 'Test failed probe after migration'
-git tag v0.1.2
+package_tag v0.1.2
 if scripts/gentian.py maintain; then echo 'Expected probe failure' >&2; exit 1; fi
 cmp "$base/known-good" .gentian/current.json
 test ! -f .gentian/transaction.json
