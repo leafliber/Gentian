@@ -14,6 +14,7 @@ cd /opt/gentian
 
 - 将 `.gentian/site.env` 的 `PUBLIC_URL` 和 `VAPID_CONTACT` 改为自己的实际域名，配置管理来源 `ADMIN_ALLOWED_CIDRS`，按需填写 SMTP。示例默认只允许回环地址访问后台。
 - 检查 `.gentian/ops.env` 中的项目名、自动更新与签名检查选项。首次部署后保持项目名不变。`.gentian/` 存放配置、版本记录和锁，请保持其私有权限。
+- 如果构建环境连接默认 Go 下载源超时，可在 `.gentian/ops.env` [配置 Go 依赖镜像](production.md#go-依赖下载)。首次部署与定时更新共用该设置。
 - 为 Caddy 和 Gentian 建立专用的外部网络。下面的地址仅作示范，请避开主机已有网段。动态地址池预留了 `.2` 给 Caddy。Gentian 通过另一个默认网桥访问外部服务。
 
 ```sh

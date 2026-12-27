@@ -8,7 +8,8 @@ RUN npm test && npm run build
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY server/go.* ./
-RUN go mod download
+ARG GOPROXY
+RUN go mod download && go mod verify
 COPY server/ ./
 COPY --from=web /web/dist/ ./static/
 ARG TARGETOS TARGETARCH

@@ -33,6 +33,18 @@ restic version
 
 管理令牌仅在私有终端读取。通过 `/admin/settings` 配置并测试 Responses 模型。全新服务器使用独立的站点密钥和数据库。如需重建已有服务，先按「整机恢复」恢复快照，跳过空站部署。配置 LLM 后可执行 `./scripts/gentian.py backup` 立即备份，不必等待下一次定时任务。
 
+## Go 依赖下载
+
+独立部署和共享备份模式都能在宿主机的 `.gentian/ops.env` 设置 `GOPROXY`。未设置时沿用 Go 工具链的默认值。若 Docker 构建在 `go mod download` 超时，先确认构建网络可访问的受信任 HTTPS 镜像，再把下例的首个地址替换为该镜像。配置文件中无需引号。
+
+```dotenv
+GOPROXY=https://mirror.example.org|https://proxy.golang.org,direct
+```
+
+按 [Go 模块代理规则](https://go.dev/ref/mod#environment-variables)，竖线允许超时等错误触发下一个下载源，逗号仅在 HTTP 404 或 410 时切换。配置在下一次 `deploy` 或自动更新构建时读取，保留 `go.sum` 校验并执行 `go mod verify`。这项设置只传给 Docker 构建阶段。请勿填写密码、令牌或含凭据的 URL，构建参数可能出现在日志中。
+
+管理脚本从 Git 提交构建镜像。只编辑工作树中的 Dockerfile 不会改变构建内容。已有服务器需将宿主机维护脚本和构建版本一并更新到支持该选项的版本。
+
 ## 域名和管理入口
 
 - 参考 [Nginx 配置](../deploy/nginx.conf.example)，在宿主机同机反代到 `127.0.0.1:8080`。先配置域名、证书和证书续期。若外部已有反代，不需要另起 Nginx 容器。保持 `PUBLIC_URL` 与浏览器实际来源一致。切换域名会影响 Passkey 与私人日历地址。

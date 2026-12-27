@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import handoff
 from vault import Vault
@@ -75,6 +76,31 @@ def setup(home, shared=False):
             raise RuntimeError("Restore the original restic password before continuing")
         password.write_text(secrets.token_urlsafe(48) + "\n")
     print(f"Private configuration: {home}. Store the password file separately before deploying.")
+
+
+def module_proxy_args(value):
+    """Keep the Go toolchain defaults unless the deployment selects a mirror."""
+    if not value:
+        return []
+    # Build arguments may appear in logs and image provenance. Never pass
+    # credentials or the rest of the host configuration through to Docker.
+    sources = re.split(r"[,|]", value)
+    for i, source in enumerate(sources):
+        if source == "direct" and i == len(sources) - 1:
+            continue
+        try:
+            url = urlsplit(source)
+            if (
+                source.startswith("https://")
+                and url.hostname
+                and url.port != 0
+                and not re.search(r"[\s@?#\\]", source)
+            ):
+                continue
+        except ValueError:
+            pass
+        raise ValueError("GOPROXY requires HTTPS mirrors without credentials or query strings")
+    return ["--build-arg", "GOPROXY=" + value]
 
 
 def config(home):
@@ -355,6 +381,7 @@ class Manager:
         self.pending.unlink(missing_ok=True)
 
     def build(self, commit, tag):
+        proxy_args = module_proxy_args(self.settings.get("GOPROXY"))
         release = self.allocate(commit, tag)
         print(f"Building {tag} {commit[:12]} from committed files", flush=True)
         with tempfile.TemporaryFile(dir=self.work) as source:
@@ -365,6 +392,7 @@ class Manager:
                 "build",
                 "--build-arg",
                 "GENTIAN_VERSION=" + tag + "-" + commit[:12],
+                *proxy_args,
                 "--tag",
                 release["image"],
                 "-",
