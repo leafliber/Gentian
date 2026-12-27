@@ -56,9 +56,11 @@ umask 077
 : "${STAGE:?Set the private staging directory}"
 install -d -m 0700 "$STAGE/opt"
 timeout --kill-after=10s 5400s /opt/gentian/scripts/gentian.py \
-  stage "$STAGE/opt/gentian" >> "$STAGE/container-images.txt"
+  stage "$STAGE/opt/gentian" </dev/null >> "$STAGE/container-images.txt"
 test -s "$STAGE/opt/gentian/manifest.json"
 ```
+
+手动验证和定时任务都保留 `</dev/null`。在 SSH 终端中，`timeout` 可能将导出命令放入后台进程组。若 Compose 尝试读取终端，系统会暂停整个进程组。导出不需要交互输入，标准输出仍用于写入镜像清单。
 
 `stage` 等待发布锁，核对镜像与运行目录，使用 `VACUUM INTO` 在线导出 SQLite，校验数据库、外键和文件摘要。导出的 `data.tar` 含数据库、站点密钥、上传和缓存，`site.env` 是对应站点配置，`image.tar` 是运行镜像，`manifest.json` 记录版本与摘要。运行期间图片变更与数据可能相差一次写入。
 

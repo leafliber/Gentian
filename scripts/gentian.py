@@ -261,7 +261,12 @@ class Manager:
         )
 
     def execute(self, release, command, **options):
-        return self.compose(release, "exec", "-T", "gentian", BIN, command, **options)
+        # -T only disables the pseudo-terminal. Under timeout, a read from
+        # the caller's terminal can stop the whole export group with SIGTTIN.
+        return self.compose(
+            release, "exec", "-T", "--interactive=false", "gentian", BIN, command,
+            stdin=subprocess.DEVNULL, **options,
+        )
 
     def check_image(self, release):
         image = run("docker", "image", "inspect", "-f", "{{.Id}}", release["image"], capture=True)

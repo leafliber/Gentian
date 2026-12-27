@@ -17,7 +17,8 @@ if grep -q 'private-canary' "$base/proxy.log"; then
     exit 1
 fi
 mkdir -p "$base/stage/opt" "$base/restore"
-scripts/gentian.py stage "$base/stage/opt/gentian" > "$base/stage/container-images.txt"
+timeout --kill-after=10s 120s scripts/gentian.py stage "$base/stage/opt/gentian" \
+    </dev/null > "$base/stage/container-images.txt"
 test -s "$base/stage/opt/gentian/manifest.json"
 test "$(wc -l < "$base/stage/container-images.txt")" -eq 2
 date -u > "$base/stage/COMPLETE"

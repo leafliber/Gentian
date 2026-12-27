@@ -143,6 +143,17 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(self.m.vault.restore("pre-update", restored), self.release)
         self.assertEqual(self.m.vault.restore("latest", restored), self.release)
 
+    def test_live_snapshot_never_reads_the_controlling_terminal(self):
+        with (self.root / "stream").open("wb") as stream, patch.object(gentian, "run") as run:
+            self.m.execute(self.release, "snapshot", stdout=stream)
+            args, options = run.call_args
+            self.assertEqual(
+                args[args.index("exec"):],
+                ("exec", "-T", "--interactive=false", "gentian", "/app/gentian", "snapshot"),
+            )
+            self.assertEqual(options["stdin"], subprocess.DEVNULL)
+            self.assertIs(options["stdout"], stream)
+
     def test_compose_effective_settings(self):
         if not os.environ.get("GENTIAN_TEST_COMPOSE"):
             self.skipTest("enable GENTIAN_TEST_COMPOSE to test the installed Compose plugin")
