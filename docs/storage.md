@@ -1,10 +1,12 @@
 # Gentian 存储与恢复
 
+服务器受管部署请优先使用[自动备份、R2 和灾难恢复](production.md)。下方 Compose 备份卷示例用于本机开发实例。
+
 打开[运行看板](http://localhost:8080/admin)的「数据存储」，可核对当前根目录、SQLite 主库与辅助文件合计大小，以及两类图片的文件数和大小。统计只计入应用识别的图片，目录中自行放入的其他文件不会列出。
 
 ## 运行时目录
 
-Compose 将命名卷 `gentian-data` 挂至 `/data`。实际卷名通常带 Compose 项目前缀。每个实例使用独立的卷，只运行一个写入进程。开发时从 `server/` 执行 `go run .`，默认根目录是 `server/data/`。直接运行程序时可以用环境变量 `DATA_DIR` 指向专用目录，所有命令都读取这个变量。Docker 镜像默认指定 `DATA_DIR=/data`。
+本地 Compose 将命名卷 `gentian-data` 挂至 `/data`。受管部署把各版本独立命名卷挂至同一位置，额外的 `.activated` 只标识当前版本可接收流量，备份不会复制它。实际卷名通常带 Compose 项目前缀。每个实例使用独立的卷，只运行一个写入进程。开发时从 `server/` 执行 `go run .`，默认根目录是 `server/data/`。直接运行程序时可以用环境变量 `DATA_DIR` 指向专用目录，所有命令都读取这个变量。Docker 镜像默认指定 `DATA_DIR=/data`。
 
 ```text
 /data/
@@ -33,7 +35,7 @@ Compose 将命名卷 `gentian-data` 挂至 `/data`。实际卷名通常带 Compo
 
 ## SQLite 数据清单
 
-表定义见 [schema.sql](../server/schema.sql)。[storage.go](../server/storage.go) 管理初始化、密钥检查和中断任务恢复。[art_storage.go](../server/art_storage.go) 管理图片文件。
+第 1 版表定义见 [schema.sql](../server/schema.sql)，后续结构变更按 [migrations/](../server/migrations/) 中的编号执行。[storage.go](../server/storage.go) 管理初始化、密钥检查和中断任务恢复。[art_storage.go](../server/art_storage.go) 管理图片文件。
 
 | 内容 | 表 | 生命周期 |
 | --- | --- | --- |
@@ -56,11 +58,11 @@ Compose 将命名卷 `gentian-data` 挂至 `/data`。实际卷名通常带 Compo
 
 `docker compose up -d --build --wait` 会保留当前命名卷。重启时会校验密钥，将上次中断的解析重新排队，继续使用已保存的采集开关。已有数据库缺少配套的主密钥或推送密钥、模型密钥无法解密、存在孤立的 SQLite 日志文件时，启动失败。应恢复完整备份。
 
-`docker compose run --rm --no-deps gentian init` 可以离线初始化目录，执行 SQLite 快速检查和外键检查，输出存储概览。它会写入卷，只能在服务停止时运行。它不会启动采集、模型调用或通知任务。程序仅支持本版目录与表结构。
+`docker compose run --rm --no-deps gentian init` 可以离线初始化目录，执行 SQLite 快速检查和外键检查，输出存储概览。它会写入卷，只能在服务停止时运行。它不会启动采集、模型调用或通知任务。应用按 `PRAGMA user_version` 校验并升级数据库。结构不匹配、版本超前或校验失败都会阻止启动。只对符合第 1 版表结构的现有 `/data` 库建立初始版本记录。
 
-## 备份
+## 本地开发实例的离线备份
 
-**默认命名卷**可在项目根目录使用以下命令。备份脚本用一个临时 Debian 容器在本机禁网复制、逐文件比较，在开始前确保本地有辅助镜像。整个过程不向外发送卷内容。脚本会短暂停止服务，结束时恢复执行前的运行状态，并输出新卷名。若容器原本已停止，它会保持停止。
+**默认命名卷**可在项目根目录使用以下命令。备份脚本用一个临时 Debian 容器在本机禁网复制、逐文件比较，在开始前确保本地有辅助镜像。整个过程不向外发送卷内容。脚本会短暂停止服务，结束时恢复执行前的运行状态，并输出新卷名。脚本同时把原镜像标记为 `gentian-offline:<备份卷名>`，将镜像 ID 写入卷标签 `gentian.image`。若容器原本已停止，它会保持停止。
 
 ```sh
 ./scripts/backup.sh
@@ -90,7 +92,8 @@ docker run --rm --network none --read-only \
     cp -a /source/. /copy/
     diff -qr /source /copy
   '
-IMAGE=$(docker compose images --quiet gentian)
+IMAGE=$(docker volume inspect --format '{{index .Labels "gentian.image"}}' "$BACKUP")
+docker image inspect "$IMAGE" >/dev/null
 docker run --rm --network none --read-only --cap-drop ALL \
   --mount "type=volume,src=$RESTORED,dst=/data" "$IMAGE" init
 ```

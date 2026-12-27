@@ -8,7 +8,11 @@
 
 切换到[时间轴](http://localhost:8080/calendar?view=timeline)可横向比较持续时间。菱形标记版本维护、直播等单个时间点，也标出只知道截止时间的日程。桌面可切换 1、2、4 周，窄屏提供 1、2 周。两个视图共用选中的日期，各自保留筛选条件。
 
-## 启动
+## 服务器部署
+
+正式环境采用[单容器自动部署与恢复流程](docs/production.md)，请将示例域名 `https://calendar.example.com` 改为自己的站点。宿主机定时检查稳定 Git 标签，在本机构建，升级前备份并校验。通过健康检查才开放写入，失败自动恢复原镜像与原数据卷。支持本地加密备份和 Cloudflare R2。请不要同时在同一个端口启动下面的开发实例。
+
+## 本地启动
 
 在仓库根目录使用 Docker Compose 启动。默认只监听本机，无需预先创建 `.env`。
 
@@ -117,7 +121,7 @@ docker compose exec gentian /app/gentian admin-token
 
 服务每 30 秒扫描待发提醒。投递前复查事件、订阅与接收渠道，按用户、目标、事件、节点和时间去重。临时失败最多尝试 3 次，定时提醒错过触发时间 10 分钟或节点已过则跳过。
 
-## 部署与持久化
+## 本地 Compose 配置与持久化
 
 按需复制 [环境变量示例](.env.example) 为 `.env`，编辑后执行 `docker compose up -d --wait`。代码变更时追加 `--build`。
 
@@ -136,9 +140,9 @@ docker compose exec gentian /app/gentian admin-token
 | `/data/uploads/games/` | 后台上传的自定义图标和背景图 | 保留 |
 | `/data/cache/games/` | 自动下载的官方游戏图片 | 可重新获取 |
 
-**备份前请确认卷名**。默认命名卷可运行 `./scripts/backup.sh`，脚本会短暂停机、复制并校验到独立 Docker 卷，随后恢复原运行状态。宿主机目录挂载应停机复制完整目录。另行保管 `.env` 和外部提供的凭据。
+**备份前请确认卷名**。受管部署使用 `./scripts/gentian.py backup`。本地默认命名卷可运行 `./scripts/backup.sh`，脚本会短暂停机、复制并校验到独立 Docker 卷，随后恢复原运行状态。宿主机目录挂载应停机复制完整目录。另行保管 `.env` 和外部提供的凭据。
 
-`docker compose up -d --build --wait` 会重建服务并保留当前命名卷。首次部署请使用空卷，程序只支持当前目录布局和表结构。`docker compose down -v` 会删除数据卷，包含其中的密钥和所有订阅数据。详见[完整数据清单、备份和恢复步骤](docs/storage.md)。
+`docker compose up -d --build --wait` 会重建服务并保留当前命名卷。首次部署使用空卷，当前 `/data` 存量库会先校验表结构，再自动执行按版本编号的变更。`docker compose down -v` 会删除数据卷，包含其中的密钥和所有订阅数据。详见[完整数据清单、备份和恢复步骤](docs/storage.md)。
 
 ## 开发
 
@@ -165,6 +169,7 @@ npm run dev
 # 在仓库根目录验证
 (cd server && go test -race ./... && go vet ./...)
 (cd web && npm test && npm run build)
+PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -v
 ```
 
 自动化测试使用临时数据库和模拟的 Responses 服务，不需要真实模型密钥。如要回放已保存的国服响应，设置 `GENTIAN_FIXTURES` 为含 `{genshin,hsr,zzz}{List,Content}.json` 六个文件的目录，再执行 `go test -v -run TestSample`。如需回放鸣潮国服公告，设置 `GENTIAN_KURO_SAMPLE` 为本地 JSON 文件路径，执行 `go test -v -run TestKuroSample`。公开源码包含 SVG 占位图。启动后会自动获取游戏图标和封面，也可以在后台上传自己有权使用的素材。游戏与公告归各自权利人所有，本项目与游戏厂商没有隶属关系。

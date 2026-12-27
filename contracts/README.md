@@ -76,7 +76,7 @@
 
 ## 站点管理
 
-管理看板的 `storage` 包含数据根目录 `root`、SQLite 主文件大小 `database`、辅助文件大小 `sidecars`，以及 `uploads`、`cache` 各自的 `files` 和 `bytes`。大小单位为字节。图片统计只计入当前识别的游戏图片。公开接口不返回本机路径或密钥。
+管理看板的 `storage` 包含应用版本 `build`、数据库版本 `schema`、数据根目录 `root`、SQLite 主文件大小 `database`、辅助文件大小 `sidecars`，以及 `uploads`、`cache` 各自的 `files` 和 `bytes`。大小单位为字节。图片统计只计入当前识别的游戏图片。公开接口不返回本机路径或密钥。
 
 全部管理请求须带 `Authorization: Bearer <管理令牌>`，写请求仍需来源和 `X-Gentian`。管理令牌与浏览器登录会话各自独立。
 
