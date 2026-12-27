@@ -12,7 +12,6 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"math/big"
-	"net"
 	"net/http"
 	"net/mail"
 	"os"
@@ -110,7 +109,6 @@ func (a *App) limit(k string, n, ttl int) bool {
 	affected, _ := res.RowsAffected()
 	return affected == 1
 }
-func clientIP(r *http.Request) string { host, _, _ := net.SplitHostPort(r.RemoteAddr); return host }
 func (a *App) checkPurpose(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if strings.HasPrefix(r.URL.Path, "/api/v1/me/") {
 		id := a.recent(w, r)
@@ -146,7 +144,7 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "邮箱地址无效")
 		return
 	}
-	if !a.limit("mail-ip"+clientIP(r), 15, 600) || !a.limit("mail-address"+email, 1, 60) || !a.limit("mail-hour"+email, 8, 3600) {
+	if !a.limit("mail-ip"+a.access.client(r).String(), 15, 600) || !a.limit("mail-address"+email, 1, 60) || !a.limit("mail-hour"+email, 8, 3600) {
 		fail(w, 429, "发送过于频繁，请稍后重试")
 		return
 	}
@@ -256,7 +254,7 @@ func (a *App) keyOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.limit("pk"+clientIP(r), 60, 300) {
+	if !a.limit("pk"+a.access.client(r).String(), 60, 300) {
 		fail(w, 429, "请稍后再试")
 		return
 	}

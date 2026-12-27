@@ -1,0 +1,21 @@
+# Applied on top of compose.yaml by scripts/gentian.py.
+services:
+  gentian:
+    image: ${GENTIAN_IMAGE:?managed deployment required}
+    environment:
+      GENTIAN_RELEASE: ${GENTIAN_RELEASE:?managed deployment required}
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  gentian-data:
+    external: true
+    name: ${GENTIAN_VOLUME:?managed deployment required}
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${GENTIAN_SUBNET:?configure GENTIAN_SUBNET}
+          gateway: ${GENTIAN_GATEWAY:?configure GENTIAN_GATEWAY}

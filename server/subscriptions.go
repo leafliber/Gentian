@@ -329,7 +329,7 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw string
 	var prefs Prefs
-	if a.db.QueryRow("SELECT prefs FROM accounts WHERE substr(calendar,1,64)=?", digest(id)).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &prefs) != nil {
+	if a.db.QueryRow("SELECT prefs FROM accounts WHERE calendar IS NOT NULL AND substr(calendar,1,64)=?", digest(id)).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &prefs) != nil {
 		http.NotFound(w, r)
 		return
 	}

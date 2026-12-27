@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Single-service release manager. Runs on the Docker host, never in the site."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from vault import Vault
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = Path(os.environ.get("GENTIAN_HOME", ROOT / ".gentian")).resolve()
+VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+BIN = "/app/gentian"
+
+
+def run(*args, capture=False, **kwargs):
+    output = subprocess.PIPE if capture else kwargs.pop("stdout", None)
+    result = subprocess.run(list(map(str, args)), check=True, stdout=output,
+                            cwd=ROOT, timeout=kwargs.pop("timeout", 600), **kwargs)
+    if capture:
+        return result.stdout.decode().strip()
+
+
+def save(path, data):
+    temp = path.with_suffix(".new")
+    with temp.open("w") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    temp.replace(path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read(path, default=None):
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def setup(home):
+    for name in ["ops.env", "site.env"]:
+        if not (home / name).exists():
+            shutil.copyfile(ROOT / "deploy" / (name + ".example"), home / name)
+    password = home / "password"
+    if not password.exists():
+        if (home / "repository").exists() or (home / "current.json").exists():
+            raise RuntimeError("Restore the original restic password before continuing")
+        password.write_text(secrets.token_urlsafe(48) + "\n")
+    print(f"Private configuration: {home}. Store the password file separately before deploying.")
+
+
+def config(home):
+    result = {}
+    for line in (home / "ops.env").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, val = line.partition("=")
+        if not sep or not re.fullmatch("[A-Z_0-9]+", key):
+            raise ValueError("Invalid KEY=value in ops.env")
+        result[key] = val.strip()
+    if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,38}", result["PROJECT"]):
+        raise ValueError("Invalid PROJECT")
+    for flag in ["AUTO_UPDATE", "REQUIRE_SIGNED_TAGS"]:
+        if result[flag] not in ("true", "false"):
+            raise ValueError("Expected true or false for " + flag)
+    for name in ("ops.env", "site.env", "password"):
+        f = home / name
+        if f.is_symlink() or f.stat().st_mode & 0o077 or f.stat().st_size == 0:
+            raise ValueError(f"{name} must be private and non-empty")
+    return result
+
+
+def stable_tags(listing):
+    result = []
+    for line in listing.splitlines():
+        oid, ref = line.split()
+        tag = ref.removeprefix("refs/tags/")
+        match = VERSION.fullmatch(tag)
+        if match and re.fullmatch("[a-f0-9]{40,64}", oid):
+            result.append((tuple(map(int, match.groups())), tag, oid))
+    return sorted(result)
+
+
+def valid_release(project, release):
+    rid = release["id"]
+    return (re.fullmatch("[a-f0-9]{16}", rid)
+            and release["volume"] == f"{project}-data-{rid}"
+            and release["image"] == f"{project}:release-{rid}"
+            and re.fullmatch("sha256:[a-f0-9]{64}", release["digest"])
+            and re.fullmatch("[a-f0-9]{40,64}", release["commit"]))
+
+
+class Manager:
+    def __init__(self, home):
+        self.home = home
+        self.settings = config(home)
+        self.project = self.settings["PROJECT"]
+        self.vault = Vault(home, self.settings)
+        self.current = home / "current.json"
+        self.journal = home / "transaction.json"
+        self.failure = home / "failed.json"
+        self.pending = home / "sync-pending"
+        self.last = home / "last-backup"
+        self.work = home / "work"
+        self.releases = home / "releases"
+        self.releases.mkdir(exist_ok=True)
+        self.live = read(self.current)
+        if self.live and not valid_release(self.project, self.live):
+            raise ValueError("Inconsistent project or state, refusing to deploy")
+
+    def envfile(self, release):
+        return self.releases / (release["id"] + ".env")
+
+    def compose(self, release, *args, **options):
+        # Keep the previous release's exact configuration available for rollback.
+        env = {k: v for k, v in os.environ.items() if k in
+               ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSH_AUTH_SOCK")}
+        env.update(GENTIAN_IMAGE=release["image"], GENTIAN_VOLUME=release["volume"],
+                   GENTIAN_RELEASE=release["id"])
+        return run("docker", "compose", "--project-name", self.project, "--env-file",
+                   self.envfile(release), "-f", "compose.yaml", "-f", "deploy/managed.yaml",
+                   *args, env=env, **options)
+
+    def offline(self, release, command, **options):
+        return run("docker", "run", "--rm", "-i", "--network", "none", "--read-only",
+                   "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount",
+                   "type=volume,src=" + release["volume"] + ",dst=/data",
+                   release["image"], command, **options)
+
+    def execute(self, release, command, **options):
+        return self.compose(release, "exec", "-T", "gentian", BIN, command, **options)
+
+    def check_image(self, release):
+        image = run("docker", "image", "inspect", "-f", "{{.Id}}", release["image"], capture=True)
+        if image != release["digest"]:
+            raise RuntimeError("Image no longer matches the recorded release")
+
+    def check_live(self):
+        if not self.live:
+            raise ValueError("Deploy the first version first")
+        self.check_image(self.live)
+        cid = self.compose(self.live, "ps", "-q", "gentian", capture=True)
+        if not cid:
+            raise RuntimeError("Managed instance is not running")
+        actual = run("docker", "inspect", "-f", '{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}', cid, capture=True)
+        if actual != self.live["digest"] + " " + self.live["volume"]:
+            raise RuntimeError("Unexpected running image or volume, refusing to switch")
+
+    def start(self, release):
+        self.check_image(release)
+        run("docker", "volume", "inspect", release["volume"], stdout=subprocess.DEVNULL)
+        self.compose(release, "up", "-d", "--no-build", "--pull", "never",
+                     "--wait", "--wait-timeout", "90", "gentian", timeout=210)
+        self.execute(release, "probe", timeout=65)
+
+    def capture(self, stage, kind):
+        self.check_live()
+        self.vault.ensure()
+        shutil.copyfile(self.envfile(self.live), stage / "site.env")
+        run("docker", "image", "save", "--output", stage / "image.tar", self.live["image"])
+        if kind == "pre-update":
+            self.compose(self.live, "stop", "--timeout", "90", "gentian")
+        with (stage / "data.tar").open("wb") as out:
+            if kind == "pre-update":
+                self.offline(self.live, "snapshot", stdout=out)
+            else:
+                self.execute(self.live, "snapshot", stdout=out)
+        ident = self.vault.backup(stage, self.live, kind)
+        self.pending.touch()
+        save(self.last, {"id": ident, "time": int(time.time()), "release": self.live["id"]})
+        return ident
+
+    def backup(self, kind):
+        with tempfile.TemporaryDirectory(dir=self.work) as stage:
+            self.capture(Path(stage), kind)
+
+    def sync(self):
+        self.vault.sync_and_prune()
+        self.pending.unlink(missing_ok=True)
+
+    def build(self, commit, tag):
+        release = self.allocate(commit, tag)
+        print(f"Building {tag} {commit[:12]} from committed files", flush=True)
+        with tempfile.TemporaryFile(dir=self.work) as source:
+            run("git", "archive", commit, "Dockerfile", ".dockerignore", "server", "web", stdout=source)
+            source.seek(0)
+            run("docker", "build", "--build-arg", "GENTIAN_VERSION=" + tag + "-" + commit[:12],
+                "--tag", release["image"], "-", stdin=source, timeout=3600)
+        release["digest"] = run("docker", "image", "inspect", "-f", "{{.Id}}",
+                                release["image"], capture=True)
+        return release
+
+    def allocate(self, commit, tag):
+        rid = secrets.token_hex(8)
+        return {"version": tag, "commit": commit, "id": rid,
+                "image": f"{self.project}:release-{rid}", "volume": f"{self.project}-data-{rid}"}
+
+    def discard(self, release):
+        if not release or not valid_release(self.project, release):
+            return
+        if self.live and release["id"] == self.live["id"]:
+            raise RuntimeError("Refusing to remove active volume")
+        # Retire only a volume created by this manager and only after activation.
+        names = run("docker", "volume", "ls", "-q", "--filter", "label=gentian.release=" + release["id"],
+                    capture=True).splitlines()
+        if release["volume"] in names:
+            run("docker", "volume", "rm", release["volume"])
+        run("docker", "image", "rm", release["image"], stdout=subprocess.DEVNULL)
+        self.envfile(release).unlink(missing_ok=True)
+
+    def recover(self):
+        txn = read(self.journal)
+        if not txn:
+            return
+        candidate = txn["candidate"]
+        if not valid_release(self.project, candidate):
+            raise RuntimeError("Invalid transaction record")
+        if self.live == candidate:
+            # Health checks passed and the decision was committed. Never switch
+            # back after public writes may have been accepted.
+            self.start(candidate)
+            self.execute(candidate, "activate")
+            self.finish(txn)
+            return
+        print("Rolling back uncommitted release", flush=True)
+        if self.live:
+            self.start(self.live)
+        else:
+            self.compose(candidate, "rm", "--stop", "--force", "gentian")
+        save(self.failure, {"commit": candidate["commit"], "time": int(time.time())})
+        self.journal.unlink()
+        self.discard(candidate)
+
+    def finish(self, txn):
+        previous = self.home / "previous.json"
+        expired = read(previous)
+        save(previous, txn["old"])
+        self.failure.unlink(missing_ok=True)
+        self.journal.unlink()
+        if expired and expired != txn["old"]:
+            self.discard(expired)
+        print("Active:", self.live["version"], self.live["commit"][:12], flush=True)
+
+    def switch(self, candidate, restored=None):
+        if not valid_release(self.project, candidate):
+            raise ValueError("Invalid candidate")
+        if not self.live:
+            existing = run("docker", "ps", "-aq", "--filter",
+                           "label=com.docker.compose.project=" + self.project, capture=True)
+            if existing:
+                raise RuntimeError("Existing Compose project without matching state")
+        source = restored / "site.env" if restored else self.home / "site.env"
+        shutil.copyfile(source, self.envfile(candidate))
+        self.compose(candidate, "config", "--quiet")
+        txn = {"candidate": candidate, "old": self.live}
+        save(self.journal, txn)
+        try:
+            run("docker", "volume", "create", "--label", "gentian.release=" + candidate["id"],
+                candidate["volume"], stdout=subprocess.DEVNULL)
+            with tempfile.TemporaryDirectory(dir=self.work) as temp:
+                if self.live:
+                    self.capture(Path(temp), "pre-update")
+                data = restored or (Path(temp) if self.live else None)
+                if data:
+                    with (data / "data.tar").open("rb") as stream:
+                        self.offline(candidate, "restore", stdin=stream)
+            # Startup runs all migrations and checks. Until activation only
+            # container-local read probes are admitted and no jobs are running.
+            self.start(candidate)
+            self.execute(candidate, "probe", timeout=65)
+        except BaseException:
+            self.recover()
+            raise
+        save(self.current, candidate)
+        self.live = candidate
+        self.execute(candidate, "activate")
+        self.finish(txn)
+
+    def deploy(self, ref="HEAD", tag=None):
+        commit = run("git", "rev-parse", "--verify", ref + "^{commit}", capture=True)
+        if not tag:
+            tags = run("git", "tag", "--points-at", commit, capture=True).splitlines()
+            versions = [t for t in tags if VERSION.fullmatch(t)]
+            tag = max(versions, key=lambda t: tuple(map(int, t[1:].split("."))), default="local")
+        self.switch(self.build(commit, tag))
+
+    def update(self):
+        if not self.live:
+            raise ValueError("Run deploy once before enabling updates")
+        tags = stable_tags(run("git", "ls-remote", "--refs", "--tags", "origin",
+                               "refs/tags/v*", capture=True, timeout=90))
+        if not tags:
+            return
+        number, tag, oid = tags[-1]
+        active = VERSION.fullmatch(self.live["version"])
+        if active and number <= tuple(map(int,active.groups())):
+            return
+        run("git", "fetch", "--no-tags", "origin", "refs/tags/" + tag, timeout=180)
+        if run("git", "rev-parse", "FETCH_HEAD", capture=True) != oid:
+            raise RuntimeError("Tag changed while being fetched")
+        if self.settings["REQUIRE_SIGNED_TAGS"] == "true":
+            run("git", "verify-tag", oid)
+        commit = run("git", "rev-parse", oid + "^{commit}", capture=True)
+        if commit == self.live["commit"]:
+            return
+        if read(self.failure, {}).get("commit") == commit:
+            print("Skipping previously failed release", tag)
+            return
+        run("git", "merge-base", "--is-ancestor", self.live["commit"], commit)
+        self.deploy(commit, tag)
+
+    def restore(self, ident, remote):
+        with tempfile.TemporaryDirectory(dir=self.work) as stage:
+            stage = Path(stage)
+            old = self.vault.restore(ident, stage, remote)
+            if not valid_release(self.project, old):
+                raise ValueError("Archive does not belong to this project")
+            run("docker", "image", "load", "--input", stage / "image.tar")
+            self.check_image(old)
+            candidate = self.allocate(old["commit"], old["version"])
+            run("docker", "image", "tag", old["image"], candidate["image"])
+            candidate["digest"] = old["digest"]
+            self.switch(candidate, restored=stage)
+
+    def maintain(self):
+        try:
+            if self.settings["AUTO_UPDATE"] == "true":
+                self.update()
+        finally:
+            if self.live and not self.journal.exists():
+                last = read(self.last, {})
+                if last.get("release") != self.live["id"] or time.time() - last.get("time", 0) >= 86400:
+                    self.backup("daily")
+                if self.pending.exists():
+                    self.sync()
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["setup", "deploy", "update", "maintain", "backup",
+                                             "restore", "snapshots", "sync", "status", "admin-token"])
+    parser.add_argument("snapshot", nargs="?")
+    parser.add_argument("--remote", action="store_true")
+    args = parser.parse_args()
+    if (args.command == "restore") != bool(args.snapshot):
+        parser.error("restore requires a snapshot ID or latest")
+    if args.remote and args.command not in ("snapshots", "restore"):
+        parser.error("--remote applies to snapshots or restore")
+    os.umask(0o077)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if HOME.stat().st_mode & 0o077:
+        raise ValueError("GENTIAN_HOME must be private (0700)")
+    with (HOME / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.command == "setup":
+            setup(HOME)
+            return
+        m = Manager(HOME)
+        if args.command == "status":
+            print(json.dumps({"current": m.live, "previous": read(HOME / "previous.json"),
+                              "backup": read(m.last), "syncPending": m.pending.exists(),
+                              "failed": read(m.failure), "inProgress": m.journal.exists()}, indent=2))
+            if m.live:
+                m.compose(m.live, "ps")
+            return
+        if args.command == "snapshots":
+            for s in m.vault.snapshots(args.remote):
+                print(s["short_id"], s["time"], ",".join(s.get("tags", [])))
+            return
+        if args.command == "admin-token":
+            m.check_live()
+            m.execute(m.live, "admin-token")
+            return
+        # Remove any private staging files left by a killed process.
+        if m.work.exists():
+            shutil.rmtree(m.work)
+        m.work.mkdir()
+        m.recover()
+        if args.command == "maintain":
+            m.maintain()
+            return
+        if args.command == "backup":
+            m.backup("manual")
+        elif args.command == "restore":
+            m.restore(args.snapshot, args.remote)
+        elif args.command == "deploy":
+            m.deploy()
+        elif args.command == "update":
+            m.update()
+        if args.command in ("deploy", "restore", "update") and m.live and read(m.last, {}).get("release") != m.live["id"]:
+            m.backup("daily")
+        if m.pending.exists() or args.command == "sync":
+            m.sync()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BlockingIOError:
+        sys.exit("Another maintenance task holds the lock")
+    except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"Maintenance failed: {error}")

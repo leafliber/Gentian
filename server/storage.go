@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -20,9 +19,6 @@ const (
 	masterFile   = "master-key"
 	vapidFile    = "vapid"
 )
-
-//go:embed schema.sql
-var schema string
 
 type storage struct{ dir string }
 
@@ -209,19 +205,12 @@ func (a *App) initializeStorage() error {
 		return err
 	}
 	defer tx.Rollback()
-	var empty bool
-	if err = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)").Scan(&empty); err != nil {
+	if err = upgradeSchema(tx, migrations); err != nil {
 		return err
 	}
-	if empty {
-		if _, err = tx.Exec(schema); err != nil {
-			return err
-		}
-	} else {
-		// A stopped worker can leave a job in progress. Recover it on restart.
-		if _, err = tx.Exec("UPDATE docs SET state='queued',updated=unixepoch(),retry=0,note='服务重启，恢复未完成的解析' WHERE state='processing'"); err != nil {
-			return err
-		}
+	// Interrupted tasks return to the queue only after the schema matches.
+	if _, err = tx.Exec("UPDATE docs SET state='queued',updated=unixepoch(),retry=0,note='服务重启，恢复未完成的解析' WHERE state='processing'"); err != nil {
+		return err
 	}
 	// Refuse to start workers with a mismatched backup of the master key.
 	var encrypted string
@@ -234,19 +223,24 @@ func (a *App) initializeStorage() error {
 			return errors.New("cannot decrypt AI settings, restore the matching master-key")
 		}
 	}
+	if err = checkDatabase(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-func (a *App) verifyStorage() error {
+func (a *App) verifyStorage() error { return checkDatabase(a.db) }
+
+func checkDatabase(db interface{ QueryRow(string, ...any) *sql.Row }) error {
 	var check string
-	if err := a.db.QueryRow("PRAGMA quick_check").Scan(&check); err != nil {
+	if err := db.QueryRow("PRAGMA quick_check").Scan(&check); err != nil {
 		return err
 	}
 	if check != "ok" {
 		return errors.New("SQLite quick_check failed")
 	}
 	var count int
-	if err := a.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&count); err != nil {
+	if err := db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {
@@ -260,6 +254,8 @@ type storageUsage struct {
 	Bytes int64 `json:"bytes"`
 }
 type storageReport struct {
+	Schema   int          `json:"schema"`
+	Build    string       `json:"build"`
 	Root     string       `json:"root"`
 	Database int64        `json:"database"`
 	Sidecars int64        `json:"sidecars"`
@@ -268,7 +264,7 @@ type storageReport struct {
 }
 
 func (a *App) storageStatus() storageReport {
-	out := storageReport{Root: a.dir}
+	out := storageReport{Root: a.dir, Schema: len(migrations), Build: buildVersion}
 	if st, err := os.Stat(a.database()); err == nil {
 		out.Database = st.Size()
 	}

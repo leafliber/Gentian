@@ -16,6 +16,8 @@ web/**
 server/**
 !server/*.go
 !server/schema.sql
+!server/migrations/
+!server/migrations/*.sql
 !server/go.mod
 !server/go.sum
 # Explicit exclusions also protect common local development paths.

@@ -41,7 +41,7 @@ function bytes(value: number) {
         <small>cache/ · 可重新获取</small>
       </div>
     </dl>
-    <p>停机后一起备份 db、secrets 和 uploads，恢复时使用同一份备份。</p>
+    <p>应用 {{ report.build }} · 数据库版本 {{ report.schema }} · 恢复时请使用同一份备份中的密钥和数据。</p>
   </section>
 </template>
 

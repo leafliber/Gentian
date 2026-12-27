@@ -60,6 +60,8 @@ export interface Summary {
   events: number
 }
 export interface StorageReport {
+  schema: number
+  build: string
   root: string
   database: number
   sidecars: number

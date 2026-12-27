@@ -38,6 +38,7 @@ var cn = time.FixedZone("UTC+8", 8*3600)
 type App struct {
 	db *sql.DB
 	storage
+	access              accessPolicy
 	origin, admin       string
 	artMu               sync.RWMutex
 	artIndex            map[artKey]artFile
@@ -116,11 +117,15 @@ func openApp(dir, origin string) (*App, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")) {
 		return nil, errors.New("PUBLIC_URL must be an HTTPS origin or HTTP localhost, without a path")
 	}
+	access, err := readAccess()
+	if err != nil {
+		return nil, err
+	}
 	paths, err := prepareStorage(dir)
 	if err != nil {
 		return nil, err
 	}
-	a := &App{storage: paths, origin: origin, wake: make(chan struct{}, 1), parse: make(chan struct{}, 1), mail: sendMail}
+	a := &App{storage: paths, access: access, origin: origin, wake: make(chan struct{}, 1), parse: make(chan struct{}, 1), mail: sendMail}
 	a.syncGame = make(chan string, len(games))
 	a.admin = os.Getenv("ADMIN_TOKEN")
 	if a.admin == "" {
@@ -225,6 +230,10 @@ func (a *App) handler() http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://*.mihoyo.com https://*.hoyoverse.com https://aki-gm-resources-back.aki-game.com https://static.gametalk.qq.com https://web.hycdn.cn; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'")
 		h.Set("Cache-Control", "no-store")
+		if adminPath(r.URL.Path) && !a.access.allowAdmin(r) {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			if r.Header.Get("Origin") != a.origin || r.Header.Get("X-Gentian") != "1" {
 				fail(w, 403, "请从本站操作，检查 PUBLIC_URL")
@@ -238,6 +247,11 @@ func (a *App) handler() http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+a.admin)) != 1 {
+				if !a.limit("admin-failure:"+a.access.client(r).String(), 20, 300) {
+					w.Header().Set("Retry-After", "300")
+					fail(w, 429, "尝试过于频繁，请稍后重试")
+					return
+				}
 				fail(w, 401, "需要有效的管理令牌")
 				return
 			}
@@ -248,7 +262,7 @@ func (a *App) handler() http.Handler {
 func main() {
 	dir := env("DATA_DIR", "data")
 	if len(os.Args) > 2 {
-		log.Fatal("usage: gentian [admin-token|health|init]")
+		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|version]")
 	}
 	command := ""
 	if len(os.Args) == 2 {
@@ -266,6 +280,36 @@ func main() {
 		}
 		fmt.Print(string(data))
 		return
+	case "version":
+		fmt.Printf("%s schema=%d\n", buildVersion, len(migrations))
+		return
+	case "snapshot":
+		if st, e := os.Stdout.Stat(); e != nil || st.Mode()&os.ModeCharDevice != 0 {
+			log.Fatal("snapshot requires output redirection")
+		}
+		if err := snapshot(dir, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "restore":
+		if err := restoreSnapshot(dir, os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "probe":
+		if err := probe(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "activate":
+		gate := newGate(dir)
+		if gate.id == "" {
+			log.Fatal("not a managed release")
+		}
+		if err := writePrivate(gate.marker, []byte(gate.id), 0); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "health":
 		client := &http.Client{Timeout: 4 * time.Second}
 		res, e := client.Get("http://127.0.0.1:8080/healthz")
@@ -276,7 +320,7 @@ func main() {
 		return
 	case "", "init":
 	default:
-		log.Fatal("usage: gentian [admin-token|health|init]")
+		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|version]")
 	}
 	a, err := openApp(dir, strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"))
 	if err != nil {
@@ -294,16 +338,22 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	gate := newGate(dir)
 	var workers sync.WaitGroup
-	workers.Go(func() { a.syncLoop(ctx) })
-	workers.Go(func() { a.artLoop(ctx) })
-	// A long gallery must not stall other games or newly edited notices.
-	for range 3 {
-		workers.Go(func() { a.parseLoop(ctx) })
-	}
-	workers.Go(func() { a.reviewLoop(ctx) })
-	workers.Go(func() { a.deliverLoop(ctx) })
-	server := &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
+	workers.Go(func() {
+		if !gate.wait(ctx) {
+			return
+		}
+		workers.Go(func() { a.syncLoop(ctx) })
+		workers.Go(func() { a.artLoop(ctx) })
+		// A long gallery must not stall other games or newly edited notices.
+		for range 3 {
+			workers.Go(func() { a.parseLoop(ctx) })
+		}
+		workers.Go(func() { a.reviewLoop(ctx) })
+		workers.Go(func() { a.deliverLoop(ctx) })
+	})
+	server := &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: gate.wrap(a.handler()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		log.Printf("Gentian %s · admin at /admin", a.origin)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

@@ -18,6 +18,12 @@ vapid
 .gentian-*
 *.sqlite*
 *.log
+__pycache__/
+*.pyc
+.gentian/
+*.env
+*.env.local
+!*.env.example
 # Deployment-local files and optional assets
 *.bundle
 *.key
