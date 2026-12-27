@@ -3,6 +3,9 @@
 # socket in a container and leaves the source read-only throughout the copy.
 set -eu
 cd "$(dirname "$0")/.."
+if [ -f "${GENTIAN_HOME:-.gentian}/current.json" ]; then
+    exec ./scripts/gentian.py backup
+fi
 id=$(docker compose ps --all --quiet gentian)
 if [ -z "$id" ]; then
     echo '找不到 Gentian 容器。请在已有的 Compose 实例上执行。' >&2
@@ -22,7 +25,11 @@ fi
 
 helper=debian:trixie-slim
 docker image inspect "$helper" >/dev/null 2>&1 || docker pull "$helper" >&2
-docker volume create --label gentian.role=backup --label "gentian.source=$src" "$dst" >/dev/null
+image=$(docker inspect --format '{{.Image}}' "$id")
+# Pin the matching image outside the application repo's tags.
+docker image tag "$image" "gentian-offline:$dst"
+docker volume create --label gentian.role=backup --label "gentian.source=$src" \
+    --label "gentian.image=$image" "$dst" >/dev/null
 restart=false
 resume_gentian() {
     if [ "$restart" = true ]; then

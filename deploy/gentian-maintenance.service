@@ -1,0 +1,22 @@
+[Unit]
+Description=Gentian release, backup and recovery checks
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=15min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@ROOT@
+ExecStart=/usr/bin/python3 @ROOT@/scripts/gentian.py maintain
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=GIT_TERMINAL_PROMPT=0
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=3h
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=90s

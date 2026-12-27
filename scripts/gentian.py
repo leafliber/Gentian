@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Single-service release manager. Runs on the Docker host, never in the site."""
+
 import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from vault import Vault
 
@@ -23,8 +24,14 @@ BIN = "/app/gentian"
 
 def run(*args, capture=False, **kwargs):
     output = subprocess.PIPE if capture else kwargs.pop("stdout", None)
-    result = subprocess.run(list(map(str, args)), check=True, stdout=output,
-                            cwd=ROOT, timeout=kwargs.pop("timeout", 600), **kwargs)
+    result = subprocess.run(
+        list(map(str, args)),
+        check=True,
+        stdout=output,
+        cwd=ROOT,
+        timeout=kwargs.pop("timeout", 600),
+        **kwargs,
+    )
     if capture:
         return result.stdout.decode().strip()
 
@@ -93,11 +100,13 @@ def stable_tags(listing):
 
 def valid_release(project, release):
     rid = release["id"]
-    return (re.fullmatch("[a-f0-9]{16}", rid)
-            and release["volume"] == f"{project}-data-{rid}"
-            and release["image"] == f"{project}:release-{rid}"
-            and re.fullmatch("sha256:[a-f0-9]{64}", release["digest"])
-            and re.fullmatch("[a-f0-9]{40,64}", release["commit"]))
+    return (
+        re.fullmatch("[a-f0-9]{16}", rid)
+        and release["volume"] == f"{project}-data-{rid}"
+        and release["image"] == f"{project}:release-{rid}"
+        and re.fullmatch("sha256:[a-f0-9]{64}", release["digest"])
+        and re.fullmatch("[a-f0-9]{40,64}", release["commit"])
+    )
 
 
 class Manager:
@@ -123,19 +132,53 @@ class Manager:
 
     def compose(self, release, *args, **options):
         # Keep the previous release's exact configuration available for rollback.
-        env = {k: v for k, v in os.environ.items() if k in
-               ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSH_AUTH_SOCK")}
-        env.update(GENTIAN_IMAGE=release["image"], GENTIAN_VOLUME=release["volume"],
-                   GENTIAN_RELEASE=release["id"])
-        return run("docker", "compose", "--project-name", self.project, "--env-file",
-                   self.envfile(release), "-f", "compose.yaml", "-f", "deploy/managed.yaml",
-                   *args, env=env, **options)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSH_AUTH_SOCK")
+        }
+        env.update(
+            GENTIAN_IMAGE=release["image"],
+            GENTIAN_VOLUME=release["volume"],
+            GENTIAN_RELEASE=release["id"],
+        )
+        return run(
+            "docker",
+            "compose",
+            "--project-name",
+            self.project,
+            "--env-file",
+            self.envfile(release),
+            "-f",
+            "compose.yaml",
+            "-f",
+            "deploy/managed.yaml",
+            *args,
+            env=env,
+            **options,
+        )
 
     def offline(self, release, command, **options):
-        return run("docker", "run", "--rm", "-i", "--network", "none", "--read-only",
-                   "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount",
-                   "type=volume,src=" + release["volume"] + ",dst=/data",
-                   release["image"], command, **options)
+        return run(
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--env",
+            "GENTIAN_RELEASE=" + release["id"],
+            "--mount",
+            "type=volume,src=" + release["volume"] + ",dst=/data",
+            release["image"],
+            command,
+            **options,
+        )
 
     def execute(self, release, command, **options):
         return self.compose(release, "exec", "-T", "gentian", BIN, command, **options)
@@ -152,15 +195,33 @@ class Manager:
         cid = self.compose(self.live, "ps", "-q", "gentian", capture=True)
         if not cid:
             raise RuntimeError("Managed instance is not running")
-        actual = run("docker", "inspect", "-f", '{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}', cid, capture=True)
+        actual = run(
+            "docker",
+            "inspect",
+            "-f",
+            '{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}',
+            cid,
+            capture=True,
+        )
         if actual != self.live["digest"] + " " + self.live["volume"]:
             raise RuntimeError("Unexpected running image or volume, refusing to switch")
 
     def start(self, release):
         self.check_image(release)
         run("docker", "volume", "inspect", release["volume"], stdout=subprocess.DEVNULL)
-        self.compose(release, "up", "-d", "--no-build", "--pull", "never",
-                     "--wait", "--wait-timeout", "90", "gentian", timeout=210)
+        self.compose(
+            release,
+            "up",
+            "-d",
+            "--no-build",
+            "--pull",
+            "never",
+            "--wait",
+            "--wait-timeout",
+            "90",
+            "gentian",
+            timeout=210,
+        )
         self.execute(release, "probe", timeout=65)
 
     def capture(self, stage, kind):
@@ -185,7 +246,9 @@ class Manager:
             self.capture(Path(stage), kind)
 
     def sync(self):
+        self.pending.touch()
         self.vault.sync_and_prune()
+        (self.home / "last-sync").touch()
         self.pending.unlink(missing_ok=True)
 
     def build(self, commit, tag):
@@ -194,16 +257,31 @@ class Manager:
         with tempfile.TemporaryFile(dir=self.work) as source:
             run("git", "archive", commit, "Dockerfile", ".dockerignore", "server", "web", stdout=source)
             source.seek(0)
-            run("docker", "build", "--build-arg", "GENTIAN_VERSION=" + tag + "-" + commit[:12],
-                "--tag", release["image"], "-", stdin=source, timeout=3600)
-        release["digest"] = run("docker", "image", "inspect", "-f", "{{.Id}}",
-                                release["image"], capture=True)
+            run(
+                "docker",
+                "build",
+                "--build-arg",
+                "GENTIAN_VERSION=" + tag + "-" + commit[:12],
+                "--tag",
+                release["image"],
+                "-",
+                stdin=source,
+                timeout=3600,
+            )
+        release["digest"] = run(
+            "docker", "image", "inspect", "-f", "{{.Id}}", release["image"], capture=True
+        )
         return release
 
     def allocate(self, commit, tag):
         rid = secrets.token_hex(8)
-        return {"version": tag, "commit": commit, "id": rid,
-                "image": f"{self.project}:release-{rid}", "volume": f"{self.project}-data-{rid}"}
+        return {
+            "version": tag,
+            "commit": commit,
+            "id": rid,
+            "image": f"{self.project}:release-{rid}",
+            "volume": f"{self.project}-data-{rid}",
+        }
 
     def discard(self, release):
         if not release or not valid_release(self.project, release):
@@ -211,8 +289,15 @@ class Manager:
         if self.live and release["id"] == self.live["id"]:
             raise RuntimeError("Refusing to remove active volume")
         # Retire only a volume created by this manager and only after activation.
-        names = run("docker", "volume", "ls", "-q", "--filter", "label=gentian.release=" + release["id"],
-                    capture=True).splitlines()
+        names = run(
+            "docker",
+            "volume",
+            "ls",
+            "-q",
+            "--filter",
+            "label=gentian.release=" + release["id"],
+            capture=True,
+        ).splitlines()
         if release["volume"] in names:
             run("docker", "volume", "rm", release["volume"])
         run("docker", "image", "rm", release["image"], stdout=subprocess.DEVNULL)
@@ -225,11 +310,19 @@ class Manager:
         candidate = txn["candidate"]
         if not valid_release(self.project, candidate):
             raise RuntimeError("Invalid transaction record")
-        if self.live == candidate:
-            # Health checks passed and the decision was committed. Never switch
-            # back after public writes may have been accepted.
+        committed = self.live == candidate
+        if not committed and txn.get("activating"):
+            # The host may have lost power just after the container accepted
+            # activation. The volume marker is authoritative at this boundary.
+            run("docker", "volume", "inspect", candidate["volume"], stdout=subprocess.DEVNULL)
+            status = self.offline(candidate, "activation", capture=True)
+            if status not in {"active", "waiting"}:
+                raise RuntimeError("Cannot determine release activation, both copies retained")
+            committed = status == "active"
+        if committed:
             self.start(candidate)
-            self.execute(candidate, "activate")
+            save(self.current, candidate)
+            self.live = candidate
             self.finish(txn)
             return
         print("Rolling back uncommitted release", flush=True)
@@ -237,7 +330,8 @@ class Manager:
             self.start(self.live)
         else:
             self.compose(candidate, "rm", "--stop", "--force", "gentian")
-        save(self.failure, {"commit": candidate["commit"], "time": int(time.time())})
+        if txn.get("testing", True):
+            save(self.failure, {"commit": candidate["commit"], "time": int(time.time())})
         self.journal.unlink()
         self.discard(candidate)
 
@@ -245,7 +339,15 @@ class Manager:
         previous = self.home / "previous.json"
         expired = read(previous)
         save(previous, txn["old"])
-        self.failure.unlink(missing_ok=True)
+        if txn.get("restore"):
+            # Carry a recovered deployment configuration into the next update.
+            temp = self.home / "site.env.restore"
+            shutil.copyfile(self.envfile(self.live), temp)
+            temp.replace(self.home / "site.env")
+            if txn["old"] and txn["old"]["commit"] != self.live["commit"]:
+                save(self.failure, {"commit": txn["old"]["commit"], "time": int(time.time())})
+        else:
+            self.failure.unlink(missing_ok=True)
         self.journal.unlink()
         if expired and expired != txn["old"]:
             self.discard(expired)
@@ -254,39 +356,65 @@ class Manager:
     def switch(self, candidate, restored=None):
         if not valid_release(self.project, candidate):
             raise ValueError("Invalid candidate")
-        if not self.live:
-            existing = run("docker", "ps", "-aq", "--filter",
-                           "label=com.docker.compose.project=" + self.project, capture=True)
+        if self.live:
+            self.check_live()
+        else:
+            existing = run(
+                "docker",
+                "ps",
+                "-aq",
+                "--filter",
+                "label=com.docker.compose.project=" + self.project,
+                capture=True,
+            )
             if existing:
                 raise RuntimeError("Existing Compose project without matching state")
         source = restored / "site.env" if restored else self.home / "site.env"
         shutil.copyfile(source, self.envfile(candidate))
         self.compose(candidate, "config", "--quiet")
-        txn = {"candidate": candidate, "old": self.live}
+        txn = {
+            "candidate": candidate,
+            "old": self.live,
+            "restore": restored is not None,
+            "testing": False,
+        }
         save(self.journal, txn)
         try:
-            run("docker", "volume", "create", "--label", "gentian.release=" + candidate["id"],
-                candidate["volume"], stdout=subprocess.DEVNULL)
+            run(
+                "docker",
+                "volume",
+                "create",
+                "--label",
+                "gentian.release=" + candidate["id"],
+                candidate["volume"],
+                stdout=subprocess.DEVNULL,
+            )
             with tempfile.TemporaryDirectory(dir=self.work) as temp:
                 if self.live:
                     self.capture(Path(temp), "pre-update")
                 data = restored or (Path(temp) if self.live else None)
+                txn["testing"] = True
+                save(self.journal, txn)
                 if data:
                     with (data / "data.tar").open("rb") as stream:
                         self.offline(candidate, "restore", stdin=stream)
             # Startup runs all migrations and checks. Until activation only
             # container-local read probes are admitted and no jobs are running.
             self.start(candidate)
+            time.sleep(2)
             self.execute(candidate, "probe", timeout=65)
+            txn["activating"] = True
+            save(self.journal, txn)
+            self.execute(candidate, "activate")
         except BaseException:
             self.recover()
             raise
         save(self.current, candidate)
         self.live = candidate
-        self.execute(candidate, "activate")
         self.finish(txn)
 
     def deploy(self, ref="HEAD", tag=None):
+        self.vault.ensure()
         commit = run("git", "rev-parse", "--verify", ref + "^{commit}", capture=True)
         if not tag:
             tags = run("git", "tag", "--points-at", commit, capture=True).splitlines()
@@ -297,13 +425,23 @@ class Manager:
     def update(self):
         if not self.live:
             raise ValueError("Run deploy once before enabling updates")
-        tags = stable_tags(run("git", "ls-remote", "--refs", "--tags", "origin",
-                               "refs/tags/v*", capture=True, timeout=90))
+        tags = stable_tags(
+            run(
+                "git",
+                "ls-remote",
+                "--refs",
+                "--tags",
+                "origin",
+                "refs/tags/v*",
+                capture=True,
+                timeout=90,
+            )
+        )
         if not tags:
             return
         number, tag, oid = tags[-1]
         active = VERSION.fullmatch(self.live["version"])
-        if active and number <= tuple(map(int,active.groups())):
+        if active and number <= tuple(map(int, active.groups())):
             return
         run("git", "fetch", "--no-tags", "origin", "refs/tags/" + tag, timeout=180)
         if run("git", "rev-parse", "FETCH_HEAD", capture=True) != oid:
@@ -341,15 +479,32 @@ class Manager:
                 last = read(self.last, {})
                 if last.get("release") != self.live["id"] or time.time() - last.get("time", 0) >= 86400:
                     self.backup("daily")
-                if self.pending.exists():
+                last_sync = self.home / "last-sync"
+                if (
+                    self.pending.exists()
+                    or not last_sync.exists()
+                    or (self.home / "ops.env").stat().st_mtime > last_sync.stat().st_mtime
+                ):
                     self.sync()
-
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["setup", "deploy", "update", "maintain", "backup",
-                                             "restore", "snapshots", "sync", "status", "admin-token"])
+    parser.add_argument(
+        "command",
+        choices=[
+            "setup",
+            "deploy",
+            "update",
+            "maintain",
+            "backup",
+            "restore",
+            "snapshots",
+            "sync",
+            "status",
+            "admin-token",
+        ],
+    )
     parser.add_argument("snapshot", nargs="?")
     parser.add_argument("--remote", action="store_true")
     args = parser.parse_args()
@@ -369,9 +524,19 @@ def main():
             return
         m = Manager(HOME)
         if args.command == "status":
-            print(json.dumps({"current": m.live, "previous": read(HOME / "previous.json"),
-                              "backup": read(m.last), "syncPending": m.pending.exists(),
-                              "failed": read(m.failure), "inProgress": m.journal.exists()}, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "current": m.live,
+                        "previous": read(HOME / "previous.json"),
+                        "backup": read(m.last),
+                        "syncPending": m.pending.exists(),
+                        "failed": read(m.failure),
+                        "inProgress": m.journal.exists(),
+                    },
+                    indent=2,
+                )
+            )
             if m.live:
                 m.compose(m.live, "ps")
             return
@@ -399,7 +564,11 @@ def main():
             m.deploy()
         elif args.command == "update":
             m.update()
-        if args.command in ("deploy", "restore", "update") and m.live and read(m.last, {}).get("release") != m.live["id"]:
+        if (
+            args.command in ("deploy", "restore", "update")
+            and m.live
+            and read(m.last, {}).get("release") != m.live["id"]
+        ):
             m.backup("daily")
         if m.pending.exists() or args.command == "sync":
             m.sync()

@@ -12,6 +12,8 @@ web/**
 !web/public/**
 !web/src/
 !web/src/**
+!web/tests/
+!web/tests/**
 !server/
 server/**
 !server/*.go

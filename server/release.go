@@ -32,8 +32,18 @@ func (g *releaseGate) enabled() bool {
 	if g.id == "" {
 		return true
 	}
+	enabled, err := g.activation()
+	return enabled && err == nil
+}
+func (g *releaseGate) activation() (bool, error) {
 	v, err := os.ReadFile(g.marker)
-	return err == nil && string(v) == g.id
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return string(v) == g.id, nil
 }
 func (g *releaseGate) wait(ctx context.Context) bool {
 	for !g.active.Load() {

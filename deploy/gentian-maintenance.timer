@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Gentian for releases and due snapshots
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=15min
+RandomizedDelaySec=30s
+Unit=gentian-maintenance.service
+
+[Install]
+WantedBy=timers.target

@@ -262,7 +262,7 @@ func (a *App) handler() http.Handler {
 func main() {
 	dir := env("DATA_DIR", "data")
 	if len(os.Args) > 2 {
-		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|version]")
+		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|activation|version]")
 	}
 	command := ""
 	if len(os.Args) == 2 {
@@ -301,6 +301,21 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	case "activation":
+		gate := newGate(dir)
+		if gate.id == "" {
+			log.Fatal("not a managed release")
+		}
+		active, err := gate.activation()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if active {
+			fmt.Println("active")
+		} else {
+			fmt.Println("waiting")
+		}
+		return
 	case "activate":
 		gate := newGate(dir)
 		if gate.id == "" {
@@ -320,7 +335,7 @@ func main() {
 		return
 	case "", "init":
 	default:
-		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|version]")
+		log.Fatal("usage: gentian [admin-token|health|init|snapshot|restore|probe|activate|activation|version]")
 	}
 	a, err := openApp(dir, strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"))
 	if err != nil {
