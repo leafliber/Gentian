@@ -42,14 +42,19 @@ scripts/gentian.py deploy
 scripts/gentian.py admin-token > "$base/token"
 test -s "$base/token"
 snap=$(python3 -c 'import json;print(json.load(open(".gentian/last-backup"))["id"])')
-printf 'CREATE TABLE rehearsal(id INTEGER PRIMARY KEY);\n' > server/migrations/003_smoke.sql
-git add server/migrations/003_smoke.sql
+steps=$(find server/migrations -name '*.sql' | wc -l)
+normal=$(printf 'server/migrations/%03d_smoke.sql' "$((steps+2))")
+bad=$(printf 'server/migrations/%03d_fail.sql' "$((steps+3))")
+printf 'CREATE TABLE rehearsal(id INTEGER PRIMARY KEY);\n' > "$normal"
+git add "$normal"
 git commit -qm 'Test successful upgrade'
 git tag v0.1.1
 scripts/gentian.py maintain
 grep -q 'v0.1.1' .gentian/current.json
+scripts/gentian.py apply
+grep -q 'v0.1.1' .gentian/current.json
 cp .gentian/current.json "$base/known-good"
-printf 'CREATE TABLE rejected(id INTEGER PRIMARY KEY);\n' > server/migrations/004_fail.sql
+printf 'CREATE TABLE rejected(id INTEGER PRIMARY KEY);\n' > "$bad"
 python3 - <<'PY'
 from pathlib import Path
 p = Path("server/release.go")
@@ -58,7 +63,7 @@ target = "func probe() error {"
 assert target in text
 p.write_text(text.replace(target, target + '\n if buildVersion != "" { return fmt.Errorf("deliberate probe failure") }'))
 PY
-git add server/release.go server/migrations/004_fail.sql
+git add server/release.go "$bad"
 git commit -qm 'Test failed probe after migration'
 git tag v0.1.2
 if scripts/gentian.py maintain; then echo 'Expected probe failure' >&2; exit 1; fi

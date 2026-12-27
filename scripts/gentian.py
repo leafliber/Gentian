@@ -416,11 +416,23 @@ class Manager:
     def deploy(self, ref="HEAD", tag=None):
         self.vault.ensure()
         commit = run("git", "rev-parse", "--verify", ref + "^{commit}", capture=True)
+        if not tag and self.live:
+            # deploy is explicit, but a stale host checkout must never undo
+            # releases fetched by the timer. Use restore for downgrades.
+            run("git", "merge-base", "--is-ancestor", self.live["commit"], commit)
         if not tag:
             tags = run("git", "tag", "--points-at", commit, capture=True).splitlines()
             versions = [t for t in tags if VERSION.fullmatch(t)]
             tag = max(versions, key=lambda t: tuple(map(int, t[1:].split("."))), default="local")
         self.switch(self.build(commit, tag))
+
+    def apply(self):
+        """Apply new settings to the running image even if HEAD is older."""
+        self.check_live()
+        candidate = self.allocate(self.live["commit"], self.live["version"])
+        run("docker", "image", "tag", self.live["image"], candidate["image"])
+        candidate["digest"] = self.live["digest"]
+        self.switch(candidate)
 
     def update(self):
         if not self.live:
@@ -495,6 +507,7 @@ def main():
         choices=[
             "setup",
             "deploy",
+            "apply",
             "update",
             "maintain",
             "backup",
@@ -562,10 +575,12 @@ def main():
             m.restore(args.snapshot, args.remote)
         elif args.command == "deploy":
             m.deploy()
+        elif args.command == "apply":
+            m.apply()
         elif args.command == "update":
             m.update()
         if (
-            args.command in ("deploy", "restore", "update")
+            args.command in ("deploy", "restore", "update", "apply")
             and m.live
             and read(m.last, {}).get("release") != m.live["id"]
         ):
