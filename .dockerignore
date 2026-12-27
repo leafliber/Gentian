@@ -1,0 +1,32 @@
+# Only source inputs can enter an image, regardless of the runtime data path.
+**
+!Dockerfile
+!web/
+web/**
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/public/
+!web/public/**
+!web/src/
+!web/src/**
+!server/
+server/**
+!server/*.go
+!server/schema.sql
+!server/go.mod
+!server/go.sum
+# Explicit exclusions also protect common local development paths.
+web/node_modules
+web/dist
+server/static
+server/data
+server/backups
+**/.env*
+**/*.sqlite*
+**/master-key
+**/admin-token
+**/vapid
+**/.DS_Store

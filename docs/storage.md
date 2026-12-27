@@ -1,0 +1,98 @@
+# Gentian 存储与恢复
+
+打开[运行看板](http://localhost:8080/admin)的「数据存储」，可核对当前根目录、SQLite 主库与辅助文件合计大小，以及两类图片的文件数和大小。统计只计入应用识别的图片，目录中自行放入的其他文件不会列出。
+
+## 运行时目录
+
+Compose 将命名卷 `gentian-data` 挂至 `/data`。实际卷名通常带 Compose 项目前缀。每个实例使用独立的卷，只运行一个写入进程。开发时从 `server/` 执行 `go run .`，默认根目录是 `server/data/`。直接运行程序时可以用环境变量 `DATA_DIR` 指向专用目录，所有命令都读取这个变量。Docker 镜像默认指定 `DATA_DIR=/data`。
+
+```text
+/data/
+├── db/
+│   ├── gentian.sqlite
+│   ├── gentian.sqlite-wal       运行时可能存在
+│   └── gentian.sqlite-shm       运行时可能存在
+├── secrets/
+│   ├── master-key
+│   ├── vapid
+│   └── admin-token              未指定 ADMIN_TOKEN 时生成
+├── uploads/games/<游戏 ID>/     管理员上传并规范化的图片
+│   ├── icon.png
+│   └── cover.jpg
+└── cache/games/<游戏 ID>/       上一次成功同步的官方图片
+    ├── icon.png
+    └── cover.jpg
+```
+
+- 数据目录的容器用户为 `10001:10001`，受管子目录权限 `0700`、普通文件 `0600`。使用宿主机绑定挂载时为容器用户预先准备可写目录。前端和程序由只读镜像提供。SQLite 的临时表位于内存，图片和密钥在目标目录内写临时文件再重命名。无需挂载 `/tmp`。
+- `db/` 必须整目录保留，包括可能出现的 `-journal` 文件。运行中只拷贝主文件可能遗漏已提交的修改。参见 [SQLite 的 WAL 文件说明](https://www.sqlite.org/wal.html#the_wal_file)。
+- `master-key` 用于保护模型密钥、可恢复的日历令牌和浏览器推送配置。`vapid` 保存推送密钥对。密钥随站点长期保留。数据库和匹配的密钥应从同一时间点恢复，备份按敏感数据保管。账号邮箱、公告正文等普通字段直接保存在库中。
+- 运行 `docker compose exec gentian /app/gentian admin-token` 可读取自动生成的管理令牌。显式设置 `ADMIN_TOKEN` 时优先使用环境变量。部署参数、外部令牌、SMTP 凭据和 `VAPID_CONTACT` 由部署环境或仓库根目录的本地 `.env` 提供。它们不在卷备份里，需要单独保管。
+- 图片优先级依次为自定义图、官方缓存、内置回退图。图标和背景分别生效。后台上传会转码，原始上传文件名和原片不落库。上传需要备份，官方图可以重建。官方图缺失时，下次启动会安排刷新，仍尊重暂停和现有的失败退避。管理页「恢复自动」只移除选中的自定义图。日常维护请使用管理页操作。
+- 内置图按游戏放在 `web/public/art/<游戏 ID>/`，站点标志、登录插画和推送脚本在 `web/public/`。前端构建结果 `web/dist/` 可重新生成，Docker 构建时复制到编译阶段的 `static/` 并嵌入 Go 程序。`web/node_modules/`、Go 工具链缓存和测试样本都不参与运行时恢复。
+
+## SQLite 数据清单
+
+表定义见 [schema.sql](../server/schema.sql)。[storage.go](../server/storage.go) 管理初始化、密钥检查和中断任务恢复。[art_storage.go](../server/art_storage.go) 管理图片文件。
+
+| 内容 | 表 | 生命周期 |
+| --- | --- | --- |
+| AI 设置和使用量 | `config`、`usage` | 保存配置版本、加密的模型密钥和每日用量 |
+| 采集和图片同步 | `sources`、`paused_games`、`art_sync` | 保存开关、检查时间、版本信号和重试状态 |
+| 公告及历史 | `docs`、`doc_revisions`、`doc_history` | `docs` 记录当前正文和任务状态，`doc_revisions` 保存各版快照及原文，`doc_history` 保存处理日志与结构化结果 |
+| 解析中间状态 | `manual_jobs`、`poster_checks`、`poster_pages` | 记录手动重排、上游图片变更校验及分批识图进度 |
+| 日历和核对 | `events`、`schedule_reviews` | 保存解析日程和交叉核对依据。对外展示时应用核对与合并 |
+| 用户和订阅 | `accounts`、`passkeys`、`devices`、`paused_notifications` | 保存账号、订阅偏好、日历令牌、通行密钥的公开凭证和通知渠道 |
+| 鉴权临时状态 | `challenges`、`sessions`、`limits` | 邮箱和通行密钥挑战通常 5 分钟，会话 30 天，限流按各自时限。后台清理过期记录 |
+| 投递与变更通知 | `deliveries`、`change_outbox` | 投递记录保留约 15 天，变更通知完成、重试耗尽或超过 24 小时后清理 |
+
+公告图片在业务记录中保留来源 URL，识图时按需读取。游戏库的官方和自定义图片单独保存为文件。私人日历按请求生成 ICS。应用运行日志写到容器标准错误，可用 `docker compose logs gentian` 查看，长期公告处理记录在 `doc_history`。
+
+前台会话和挑战标识使用 HttpOnly Cookie `gt_session`、`gt_challenge`。Passkey 私钥由用户设备或其凭据管理器保管。推送订阅还依赖浏览器权限和 Service Worker。后台令牌仅保存在当前页面内存，页面刷新后需重新输入。浏览器可按图片指纹缓存游戏图片。
+
+## 初始化和重启
+
+首次部署使用空卷。程序创建私有目录，在缺少密钥时生成密钥，在空库中创建表和索引。也可先放入同一站点的 `secrets/`，再初始化全新数据库。站点密钥不包含模型凭据，模型密钥保存在数据库的 `config.secret` 中，丢失数据库后需重新配置模型。
+
+`docker compose up -d --build --wait` 会保留当前命名卷。重启时会校验密钥，将上次中断的解析重新排队，继续使用已保存的采集开关。已有数据库缺少配套的主密钥或推送密钥、模型密钥无法解密、存在孤立的 SQLite 日志文件时，启动失败。应恢复完整备份。
+
+`docker compose run --rm --no-deps gentian init` 可以离线初始化目录，执行 SQLite 快速检查和外键检查，输出存储概览。它会写入卷，只能在服务停止时运行。它不会启动采集、模型调用或通知任务。程序仅支持本版目录与表结构。
+
+## 备份
+
+**默认命名卷**可在项目根目录使用以下命令。备份脚本用一个临时 Debian 容器在本机禁网复制、逐文件比较，在开始前确保本地有辅助镜像。整个过程不向外发送卷内容。脚本会短暂停止服务，结束时恢复执行前的运行状态，并输出新卷名。若容器原本已停止，它会保持停止。
+
+```sh
+./scripts/backup.sh
+docker volume ls --filter label=gentian.role=backup
+```
+
+只有脚本成功退出并打印的新卷才是已校验的备份。备份位于同一 Docker 主机，适合快速回滚。长期备份应另做加密的异机副本，避免直接上传含密钥的整卷。定期检查备份保留量。宿主机绑定挂载请停机后自行复制整个数据根目录，保留文件权限。参见 [Docker 卷备份与迁移](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes)。
+
+## 在副本上检查恢复
+
+替换 `BACKUP` 的值，使用生成备份时的镜像。先复制到一个未使用的独立卷，再在副本上执行 `init`，避免写入备份或运行中的服务卷。
+
+```sh
+set -eu
+BACKUP='替换为上面输出的备份卷名'
+RESTORED="gentian-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+docker volume inspect "$BACKUP" >/dev/null
+if docker volume inspect "$RESTORED" >/dev/null 2>&1; then exit 1; fi
+docker volume create "$RESTORED"
+docker run --rm --network none --read-only \
+  --mount "type=volume,src=$BACKUP,dst=/source,readonly" \
+  --mount "type=volume,src=$RESTORED,dst=/copy" \
+  debian:trixie-slim sh -ec '
+    test -s /source/db/gentian.sqlite
+    test -s /source/secrets/master-key
+    test -s /source/secrets/vapid
+    cp -a /source/. /copy/
+    diff -qr /source /copy
+  '
+IMAGE=$(docker compose images --quiet gentian)
+docker run --rm --network none --read-only --cap-drop ALL \
+  --mount "type=volume,src=$RESTORED,dst=/data" "$IMAGE" init
+```
+
+检查通过后若要切换，在独立的 Compose 覆盖文件中将顶层 `volumes.gentian-data` 设为 `external: true` 和 `name: <恢复卷名>`。先停原实例，再带覆盖文件启动并核对配置、账号、订阅和日历。保留原卷和只读备份，直到确认恢复完成。

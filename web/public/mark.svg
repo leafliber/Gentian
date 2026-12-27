@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" aria-hidden="true" width="40" height="40">
+            <defs>
+              <linearGradient id="gt-blossom" x1="0" x2="1" y1=".9" y2=".1">
+                <stop offset="0" stop-color="#3444de"/><stop offset=".55" stop-color="#5765ff"/><stop offset="1" stop-color="#959fff"/>
+              </linearGradient>
+              <path id="gt-petal" d="M22 22 C16 22 11 17 13 10 Q14.4 4 22 1 Q29.6 4 31 10 C33 17 28 22 22 22 Z"/>
+            </defs>
+            <g fill="url(#gt-blossom)">
+              <use href="#gt-petal"/><use href="#gt-petal" transform="rotate(72 22 22)"/>
+              <use href="#gt-petal" transform="rotate(144 22 22)"/><use href="#gt-petal" transform="rotate(216 22 22)"/>
+              <use href="#gt-petal" transform="rotate(288 22 22)"/>
+            </g>
+            <path fill="white" d="M22 9Q23.5 19.5 34 22Q23.5 23.5 22 35Q20 23.5 10 22Q20 19.5 22 9"/>
+          </svg>

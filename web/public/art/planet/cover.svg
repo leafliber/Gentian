@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" preserveAspectRatio="xMidYMid slice">
+  <defs><linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#4dbaaf"/><stop offset="1" stop-color="#f8f6b6"/></linearGradient></defs>
+  <path d="M0 0h960v400H0z" fill="url(#sky)"/>
+  <circle cx="630" cy="159" r="104" fill="#ffecad"/>
+  <ellipse cx="630" cy="159" rx="168" ry="33" transform="rotate(-21 630 159)" fill="none" stroke="#fff8dc" stroke-width="12"/>
+  <path d="M0 152q60-94 139-38 71-112 154 8 62-2 79 30zm760 57q9-34 67-39 35-80 86-38 41-13 67 44v33z" fill="#fff" opacity=".64"/>
+  <g fill="#fff"><path id="star" d="m412 65 6 21 19 5-19 5-6 21-6-21-19-5 19-5z"/><use href="#star" x="359" y="-22"/><use href="#star" x="92" y="98"/></g>
+  <path d="M0 227Q182 130 421 243T960 226V400H0Z" fill="#a4d68a"/>
+  <path d="M0 316Q196 153 422 286Q577 340 733 262T960 266V400H0Z" fill="#5cba92"/>
+  <g id="tree"><path d="M0 3v79" stroke="#7a6039" stroke-width="10"/><ellipse cy="-7" rx="37" ry="58" fill="#288f79"/><ellipse cy="-25" rx="25" ry="38" fill="#399d76"/></g>
+  <use href="#tree" x="300" y="216"/><use href="#tree" x="840" y="205"/>
+  <path d="M0 327Q220 244 463 338Q751 239 960 321V400H0Z" fill="#297e72"/>
+  <g fill="#ffecab"><circle cx="684" cy="331" r="6"/><circle cx="719" cy="319" r="5"/><circle cx="748" cy="341" r="8"/><circle cx="516" cy="362" r="6"/></g>
+</svg>

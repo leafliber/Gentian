@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sea" x2="0.9" y2="0.45"><stop stop-color="#101a37"/><stop offset=".43" stop-color="#285379"/><stop offset="1" stop-color="#7acece"/></linearGradient>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff6c2"/><stop offset="1" stop-color="#ffc189"/></linearGradient>
+    <path id="swell" d="M-15 160Q230 74 386 183T707 183T990 96" fill="none" stroke="#cefbf5"/>
+  </defs>
+  <path fill="url(#sea)" d="M0 0h960v400H0z"/>
+  <circle cx="694" cy="162" r="91" fill="url(#sun)"/>
+  <circle cx="694" cy="162" r="116" fill="none" stroke="#fffedc" opacity=".42"/>
+  <path fill="#4290a0" d="M0 235L270 114 433 236 538 199 575 216 626 201 749 235 844 145 960 171V400H0Z"/>
+  <path fill="#265676" d="M0 242L276 178 523 250 634 226 738 261 881 171 960 202V400H0Z"/>
+  <path fill="#192f54" d="M0 235Q180 161 377 260T695 267T971 236V400H0Z"/>
+  <g opacity=".53"><use href="#swell" y="66"/><use href="#swell" y="72"/><use href="#swell" y="82"/><use href="#swell" y="96"/><use href="#swell" y="113"/><use href="#swell" y="131"/></g>
+  <path fill="#0e213c" d="M0 330Q228 218 488 324T811 332T960 316V400H0Z"/>
+</svg>

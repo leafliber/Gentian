@@ -1,0 +1,598 @@
+.agenda {
+  --pad: 23px;
+  --clock: 58px;
+  --lane: 48px;
+  --border: color-mix(in srgb, var(--line) 78%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.agenda-filters,
+.game-picks,
+.node-filters,
+.local,
+.day-heading,
+.now-row,
+.entry,
+.entry-label small {
+  display: flex;
+  align-items: center;
+}
+.agenda-filters {
+  gap: 14px;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+.game-picks {
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.game-picks button,
+.node-filters button,
+.jump-day,
+.day-off {
+  height: 37px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 540;
+  color: var(--text);
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 10px;
+  flex: none;
+}
+.game-picks button {
+  gap: 6px;
+  padding: 0 10px;
+}
+.game-picks button:focus-visible {
+  outline-offset: -3px;
+}
+.game-picks img {
+  object-fit: cover;
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+}
+.game-picks button[aria-pressed='true'],
+.day-off {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--tint);
+  color: var(--accent);
+}
+.node-filters {
+  gap: 10px;
+}
+.end-choice svg,
+.jump-day svg,
+.history svg,
+.extend svg {
+  width: 16px;
+  height: 16px;
+}
+.end-choice[aria-pressed='true'] {
+  color: light-dark(#ab5119, #ffc587);
+  border-color: color-mix(in srgb, currentColor 47%, var(--line));
+  background: color-mix(in srgb, currentColor 10%, var(--paper));
+}
+.jump-day {
+  margin: 0;
+  position: relative;
+}
+.agenda-type {
+  min-width: 124px;
+}
+.agenda-range {
+  --select-height: 32px;
+  --select-bg: var(--soft);
+  --select-pad: 9px;
+  min-width: 98px;
+}
+.jump-day {
+  display: none;
+}
+.agenda-list {
+  scroll-margin-top: 16px;
+  min-width: 0;
+}
+.agenda-title {
+  padding: 16px var(--pad);
+  border-bottom: 1px solid var(--line);
+  min-height: 65px;
+}
+.agenda-title h2 {
+  margin-right: 3px;
+}
+.local,
+.history {
+  font-size: 12px;
+  gap: 5px;
+  color: var(--muted);
+}
+.local {
+  margin-right: auto;
+}
+.local svg,
+.day-off svg {
+  width: 14px;
+}
+.history {
+  height: 32px;
+}
+.day-off {
+  height: 32px;
+}
+.rail {
+  position: relative;
+  padding: 8px var(--pad) 18px;
+}
+.rail:before {
+  content: '';
+  position: absolute;
+  width: 2px;
+  left: calc(var(--pad) + var(--clock) + var(--lane) / 2 - 1px);
+  top: 36px;
+  bottom: 18px;
+  background: var(--line);
+}
+.day-heading,
+.now-row,
+.entry-content {
+  position: relative;
+}
+.day-heading {
+  padding: 16px 0 12px;
+}
+.agenda-day + .agenda-day {
+  margin-top: 6px;
+}
+.day-heading time,
+.now-row > span,
+.entry-content time {
+  display: block;
+  flex: none;
+  width: var(--clock);
+  text-align: right;
+  line-height: 1.35;
+}
+.day-heading time {
+  font-size: 16px;
+  color: var(--ink);
+  font-weight: 660;
+}
+.day-heading h3 {
+  font-size: 16px;
+}
+.day-heading > span {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 11px;
+}
+.day-heading:after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+  margin-left: 14px;
+}
+.day-heading i,
+.now-row i,
+.entry-content i {
+  position: relative;
+  display: grid;
+  width: var(--lane);
+  flex: none;
+  place-items: center;
+}
+.day-heading i:before,
+.now-row i:before,
+.entry-content i:before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2px solid var(--muted);
+  box-shadow: 0 0 0 4px var(--paper);
+}
+.current .day-heading time,
+.current h3 {
+  color: var(--accent);
+}
+.current .day-heading i:before {
+  background: var(--fill);
+  border-color: var(--fill);
+}
+.now-row {
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--accent);
+  padding-bottom: 4px;
+}
+.now-row b {
+  font-size: 12px;
+  font-weight: 540;
+}
+.now-row:after {
+  content: '';
+  margin-left: 10px;
+  flex: 1;
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+}
+.now-row i:before {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--tint);
+}
+.entry {
+  gap: 14px;
+  --tone: light-dark(#10775c, #6bd6b3);
+  position: relative;
+}
+.entry[data-edge='end'] {
+  --tone: light-dark(#b55615, #ffbb80);
+}
+.entry[data-edge='version'] {
+  --tone: light-dark(#336aca, #8fbbff);
+}
+.entry[data-edge='live'] {
+  --tone: light-dark(#8754ca, #c6a4ff);
+}
+.entry.past,
+.entry.cancelled {
+  --tone: var(--muted);
+}
+.entry-content {
+  flex: 1;
+  gap: 0;
+  min-width: 0;
+  padding: 11px 0;
+  text-align: left;
+  justify-content: flex-start;
+}
+.entry-content time {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 570;
+}
+.entry-content time.unspecified {
+  font-size: 11px;
+  font-weight: 440;
+  color: var(--muted);
+}
+.entry-content i:before {
+  width: 7px;
+  height: 7px;
+  border: 0;
+  background: var(--tone);
+}
+.entry-content img,
+.still-running img {
+  object-fit: cover;
+  width: 37px;
+  height: 37px;
+  border-radius: 10px;
+  margin-right: 13px;
+}
+.entry-label {
+  min-width: 0;
+  margin-right: 12px;
+  flex: 1;
+}
+.entry-label strong {
+  font-size: 15px;
+  font-weight: 590;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.entry-label small {
+  font-size: 12px;
+  gap: 6px;
+}
+.past .entry-label strong {
+  color: var(--muted);
+}
+.cancelled .entry-label strong {
+  text-decoration: line-through;
+}
+.node-state {
+  text-align: right;
+  flex: none;
+  color: var(--tone);
+}
+.node-state b {
+  display: inline-block;
+  font-size: 12px;
+  border-radius: 6px;
+  font-weight: 580;
+  padding: 3px 9px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.node-state small {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.agenda-remind,
+.reminder-space {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.agenda-remind {
+  z-index: 1;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.agenda-remind svg {
+  width: 16px;
+}
+.agenda-remind.chosen,
+.agenda-remind:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+.quiet-day {
+  margin: 4px 0 10px calc(var(--clock) + var(--lane));
+  font-size: 13px;
+  color: var(--muted);
+}
+.extend {
+  display: flex;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  min-height: 51px;
+  color: var(--accent);
+  font-weight: 540;
+}
+.rail + .empty {
+  padding-top: 5px;
+  padding-bottom: 24px;
+}
+.agenda-body .empty p {
+  margin-top: 0;
+}
+.release-list .setting {
+  gap: 12px;
+}
+.release-list .setting span,
+.still-running span {
+  flex: 1;
+}
+.release-list .setting svg,
+.still-running svg {
+  color: var(--muted);
+}
+.still-running {
+  padding: var(--pad);
+}
+.rail + .still-running {
+  border-top: 1px solid var(--line);
+}
+.still-running h3 small {
+  display: inline;
+  margin-left: 6px;
+}
+.still-running button {
+  width: 100%;
+  text-align: left;
+  padding: 12px 0;
+  gap: 0;
+}
+.still-running button:last-child {
+  padding-bottom: 0;
+}
+@media (max-width: 1050px) {
+  .agenda {
+    --pad: 17px;
+    --lane: 38px;
+    --clock: 52px;
+  }
+  .entry {
+    gap: 10px;
+  }
+  .entry-content img {
+    width: 34px;
+    height: 34px;
+    margin-right: 10px;
+  }
+  .entry-label strong {
+    font-size: 14px;
+  }
+  .game-picks button {
+    padding: 0 10px;
+    gap: 6px;
+  }
+}
+@media (max-width: 900px) {
+  .agenda-filters {
+    gap: 10px;
+  }
+  .game-picks {
+    gap: 5px;
+  }
+  .game-picks button,
+  .node-filters button {
+    padding: 0 8px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .agenda-type {
+    min-width: 110px;
+    --select-size: 12px;
+    --select-pad: 8px;
+    --select-gap: 5px;
+  }
+  .agenda-title {
+    gap: 8px;
+  }
+  .local {
+    font-size: 11px;
+  }
+  .entry-label small {
+    font-size: 11px;
+  }
+  .release-list .setting .icon {
+    width: 34px;
+    height: 34px;
+  }
+}
+@media (max-width: 755px) {
+  .agenda {
+    --pad: 16px;
+    --lane: 32px;
+    --clock: 49px;
+  }
+  .agenda-filters {
+    flex-direction: column;
+    align-items: stretch;
+    margin: 0 0 16px;
+  }
+  .game-picks {
+    gap: 7px;
+  }
+  .game-picks button,
+  .node-filters button,
+  .jump-day {
+    height: 34px;
+  }
+  .node-filters {
+    --select-height: 34px;
+    gap: 8px;
+  }
+  .agenda-body :deep(.month) {
+    display: none;
+  }
+  .jump-day {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    padding: 0 9px;
+    margin-left: auto;
+  }
+  .jump-day input,
+  .jump-day input::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .jump-day:focus-within {
+    outline: 2px solid var(--accent);
+  }
+  .agenda-title {
+    min-height: 55px;
+    padding: 12px var(--pad);
+  }
+  .day-heading time,
+  .day-heading h3 {
+    font-size: 14px;
+  }
+  .day-heading {
+    padding: 14px 0 9px;
+  }
+  .agenda-title h2 {
+    font-size: 16px;
+  }
+  .agenda-day + .agenda-day {
+    margin-top: 3px;
+  }
+}
+@media (max-width: 560px) {
+  .agenda {
+    --pad: 12px;
+    --clock: 44px;
+    --lane: 26px;
+  }
+  .local {
+    display: none;
+  }
+  .agenda-title h2 {
+    margin-right: auto;
+  }
+  .entry {
+    gap: 6px;
+  }
+  .entry-content time {
+    font-size: 12px;
+  }
+  .entry-label {
+    margin-right: 5px;
+  }
+  .entry-label strong {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .entry-label small {
+    flex-wrap: wrap;
+    gap: 1px 4px;
+    font-size: 10.5px;
+  }
+  .node-state small {
+    font-size: 10.5px;
+  }
+  .entry-content img {
+    width: 28px;
+    height: 28px;
+    margin-right: 7px;
+    border-radius: 8px;
+  }
+  .node-state b {
+    font-size: 11px;
+    padding: 3px 6px;
+  }
+  .agenda-remind,
+  .reminder-space {
+    width: 29px;
+    height: 29px;
+  }
+  .agenda-remind svg {
+    width: 15px;
+  }
+  .game-picks img {
+    width: 20px;
+    height: 20px;
+  }
+  .game-picks {
+    gap: 5px;
+  }
+  .game-picks button {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .rail {
+    padding-top: 5px;
+  }
+  .history {
+    font-size: 11px;
+    gap: 3px;
+  }
+}
+@media (max-width: 380px) {
+  .agenda {
+    --pad: 9px;
+    --clock: 43px;
+    --lane: 23px;
+  }
+  .entry-content img,
+  .game-picks img,
+  .history svg {
+    display: none;
+  }
+  .node-filters {
+    gap: 5px;
+  }
+  .jump-day {
+    padding: 0 6px;
+  }
+  .agenda-type {
+    --select-pad: 5px;
+    min-width: 96px;
+  }
+}

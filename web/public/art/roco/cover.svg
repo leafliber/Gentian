@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" preserveAspectRatio="xMidYMid slice">
+  <defs><linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#513785"/><stop offset="1" stop-color="#f7bba1"/></linearGradient></defs>
+  <path d="M0 0h960v400H0z" fill="url(#sky)"/>
+  <circle cx="526" cy="184" r="143" fill="#ffd8b6"/>
+  <circle cx="526" cy="184" r="164" stroke="#fff2bf" stroke-width="2" fill="none" opacity=".7"/>
+  <path d="M0 145Q86 121 148 147Q241 114 372 156H0Zm683-8q56-25 99-14 44-51 180-28v42Z" fill="#ffdec8" opacity=".55"/>
+  <path d="m0 269 178-138 157 149 59-28 91 44 233-115 39 24 115-88 88 62v221H0Z" fill="#795399"/>
+  <g id="spire"><path d="M-31 0V-86h62V0" fill="#5d417e"/><path d="M-41-86 0-167l41 81Z" fill="#412f67"/><path d="M0-166v-29l34 9-34 6" fill="#fed382"/><path d="M-4-34v-29q4-9 8 0v29Z" fill="#ffe997"/></g>
+  <use href="#spire" x="490" y="247"/><use href="#spire" x="409" y="303"/><use href="#spire" x="570" y="272"/><use href="#spire" x="651" y="326"/>
+  <path d="m0 263 175 66 157-12 46-54 67-5 46-42 47 16 73 67 80 14 129-20 140-105v212H0Z" fill="#392c62"/>
+  <path d="M0 320Q303 429 487 334T960 345V400H0Z" fill="#241e48"/>
+  <path id="s" fill="#fff7c5" d="m260 66 6 18 18 6-18 6-6 18-6-18-18-6 18-6z"/><use href="#s" x="482" y="-34"/><use href="#s" x="61" y="67"/>
+</svg>

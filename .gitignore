@@ -1,0 +1,37 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+web/dist/
+server/static/*
+!server/static/.keep
+server/gentian
+# Runtime state and offline backups
+data/
+backups/
+uploads/
+cache/games/
+master-key
+admin-token
+vapid
+.gentian-*
+*.sqlite*
+*.log
+# Deployment-local files and optional assets
+*.bundle
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite3
+*.db
+*.db-*
+secrets/
+restic-password
+docs/ui/
+docs/private/
+deploy/private/
+web/public/art/**/*.png
+web/public/art/**/*.jpg
+web/public/art/**/*.webp

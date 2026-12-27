@@ -1,0 +1,351 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+)
+
+type Rule struct {
+	Types  []string `json:"types"`
+	Before int      `json:"before"`
+	Last   int      `json:"last"`
+}
+type Prefs struct {
+	Games          map[string]Rule `json:"games"`
+	Overrides      map[string]bool `json:"overrides"`
+	Email          bool            `json:"email"`
+	MuteChanges    bool            `json:"muteChanges,omitempty"`
+	Completed      map[string]bool `json:"completed,omitempty"`
+	CalendarMode   string          `json:"calendarMode,omitempty"`
+	CalendarAlarms bool            `json:"calendarAlarms,omitempty"`
+}
+
+func (p Prefs) completed(ev Event) bool {
+	return p.Completed[ev.ID] || slices.ContainsFunc(ev.Aliases, func(id string) bool { return p.Completed[id] })
+}
+
+func (p Prefs) match(ev Event) (Rule, bool) {
+	rule, sub := p.Games[ev.Game]
+	if ev.Tentative {
+		return rule, false
+	}
+	for _, id := range append([]string{ev.ID}, ev.Aliases...) {
+		if v, set := p.Overrides[id]; set {
+			if !sub {
+				rule = Rule{Before: 60, Last: 1440}
+			}
+			return rule, v
+		}
+	}
+	return rule, sub && slices.Contains(rule.Types, ev.Kind)
+}
+func (p Prefs) valid() bool {
+	if !slices.Contains([]string{"", "full", "both", "start", "end"}, p.CalendarMode) || len(p.Completed) > 1000 || len(p.Overrides) > 500 || len(p.Games) > len(games) {
+		return false
+	}
+	for id, g := range p.Games {
+		if findGame(id).ID == "" || len(g.Types) == 0 || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
+			return false
+		}
+		for _, k := range g.Types {
+			if !validKind(k) {
+				return false
+			}
+		}
+	}
+	return true
+}
+func (a *App) subscriptionRoutes(m *http.ServeMux) {
+	m.HandleFunc("PUT /api/v1/me/subscriptions", a.savePrefs)
+	m.HandleFunc("POST /api/v1/me/push", a.push)
+	m.HandleFunc("DELETE /api/v1/me/push", a.unpush)
+	m.HandleFunc("POST /api/v1/me/calendars", a.calendar)
+	m.HandleFunc("DELETE /api/v1/me/calendars", a.calendar)
+	m.HandleFunc("GET /cal/{id}", a.ics)
+}
+func (a *App) me(w http.ResponseWriter, r *http.Request) {
+	id := a.uid(r)
+	res := map[string]any{"smtp": os.Getenv("SMTP_HOST") != "", "vapid": a.vapidPub, "id": id}
+	if id != "" {
+		var raw, email, calendar string
+		var revision, push int
+		var paused bool
+		e := a.db.QueryRow(`SELECT coalesce(email,''),prefs,rev,coalesce(calendar,''),
+		(SELECT count(*) FROM devices WHERE uid=? AND session=?),
+		EXISTS(SELECT 1 FROM paused_notifications WHERE uid=accounts.id)
+		FROM accounts WHERE id=?`, id, signed(r, "session"), id).Scan(&email, &raw, &revision, &calendar, &push, &paused)
+		if internal(w, e) {
+			return
+		}
+		res["email"] = email
+		res["push"] = push > 0
+		res["notificationsPaused"] = paused
+		res["revision"] = revision
+		res["prefs"] = json.RawMessage(raw)
+		if calendar != "" {
+			_, encrypted, _ := strings.Cut(calendar, ".")
+			rawToken, err := a.unseal(encrypted)
+			if internal(w, err) {
+				return
+			}
+			res["calendar"] = a.origin + "/cal/" + rawToken + ".ics"
+		}
+		keys := []map[string]any{}
+		rows, e := a.db.Query("SELECT id,created FROM passkeys WHERE uid=? ORDER BY created", id)
+		if internal(w, e) {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			var created int64
+			rows.Scan(&key, &created)
+			keys = append(keys, map[string]any{"id": key, "created": created})
+		}
+		res["keys"] = keys
+	}
+	respond(w, res)
+}
+func (a *App) savePrefs(w http.ResponseWriter, r *http.Request) {
+	uid := a.require(w, r)
+	if uid == "" {
+		return
+	}
+	var req struct {
+		Prefs    Prefs
+		Revision int
+	}
+	if !read(w, r, &req) {
+		return
+	}
+	if !req.Prefs.valid() {
+		fail(w, 400, "请检查订阅参数，单项提醒最多 500 条，完成标记最多 1000 条")
+		return
+	}
+	if req.Prefs.Email && os.Getenv("SMTP_HOST") == "" {
+		fail(w, 400, "尚未配置邮件服务")
+		return
+	}
+	result, e := a.db.Exec("UPDATE accounts SET prefs=?,rev=rev+1 WHERE id=? AND rev=? AND (?=0 OR email IS NOT NULL)", pack(req.Prefs), uid, req.Revision, req.Prefs.Email)
+	if internal(w, e) {
+		return
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		fail(w, 409, "请确认邮箱已绑定，刷新以同步最新设置")
+		return
+	}
+	respond(w, true)
+}
+func (a *App) push(w http.ResponseWriter, r *http.Request) {
+	uid := a.require(w, r)
+	if uid == "" {
+		return
+	}
+	var sub webpush.Subscription
+	if !read(w, r, &sub) {
+		return
+	}
+	u, e := url.Parse(sub.Endpoint)
+	auth, e1 := base64.RawURLEncoding.DecodeString(strings.TrimRight(sub.Keys.Auth, "="))
+	pk, e2 := base64.RawURLEncoding.DecodeString(strings.TrimRight(sub.Keys.P256dh, "="))
+	if e != nil || len(sub.Endpoint) > 4096 || u.Hostname() == "" || u.Scheme != "https" || u.User != nil || u.Port() != "" || e1 != nil || e2 != nil || len(auth) != 16 || len(pk) != 65 {
+		fail(w, 400, "无效的浏览器推送地址")
+		return
+	}
+	t, e := a.db.Begin()
+	if internal(w, e) {
+		return
+	}
+	defer t.Rollback()
+	_, e = t.Exec("DELETE FROM devices WHERE session=?", signed(r, "session"))
+	if internal(w, e) {
+		return
+	}
+	_, e = t.Exec("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?)", digest(sub.Endpoint), uid, a.seal(pack(sub)), signed(r, "session"), now())
+	if !internal(w, e) && !internal(w, t.Commit()) {
+		respond(w, true)
+	}
+}
+func (a *App) unpush(w http.ResponseWriter, r *http.Request) {
+	uid := a.require(w, r)
+	if uid == "" {
+		return
+	}
+	_, e := a.db.Exec("DELETE FROM devices WHERE uid=? AND session=?", uid, signed(r, "session"))
+	if !internal(w, e) {
+		respond(w, true)
+	}
+}
+func (a *App) calendar(w http.ResponseWriter, r *http.Request) {
+	id := a.require(w, r)
+	if id == "" {
+		return
+	}
+	var value any
+	if r.Method == "POST" {
+		raw := token()
+		value = digest(raw) + "." + a.seal(raw)
+	}
+	_, e := a.db.Exec("UPDATE accounts SET calendar=? WHERE id=?", value, id)
+	if !internal(w, e) {
+		respond(w, true)
+	}
+}
+func esc(s string) string {
+	return strings.NewReplacer("\\", "\\\\", ";", "\\;", ",", "\\,", "\r", "", "\n", "\\n").Replace(s)
+}
+func line(b *strings.Builder, s string) {
+	n := 0
+	for _, r := range s {
+		size := len(string(r))
+		if n+size > 75 {
+			b.WriteString("\r\n ")
+			n = 1
+		}
+		b.WriteRune(r)
+		n += size
+	}
+	b.WriteString("\r\n")
+}
+func utc(t time.Time) string { return t.UTC().Format("20060102T150405Z") }
+func calendarBody(events []Event, p Prefs, origin string) string {
+	var b strings.Builder
+	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Gentian//Game Events//ZH\r\nCALSCALE:GREGORIAN\r\nX-WR-CALNAME:Gentian\r\n")
+	for _, ev := range events {
+		rule, ok := p.match(ev)
+		if !ok {
+			continue
+		}
+		start, se := time.Parse(time.RFC3339, ev.Start)
+		end, ee := time.Parse(time.RFC3339, ev.End)
+		full := p.CalendarMode == "" || p.CalendarMode == "full"
+		// Date-only evidence is represented as a transparent all-day event,
+		// never midnight in a guessed time zone. DTEND is exclusive for VALUE=DATE.
+		day := func(uid, suffix, raw, last string) {
+			from, err := time.Parse(time.DateOnly, raw)
+			if err != nil {
+				return
+			}
+			until, err := time.Parse(time.DateOnly, last)
+			if err != nil || until.Before(from) {
+				until = from
+			}
+			line(&b, "BEGIN:VEVENT")
+			line(&b, "UID:"+uid+"@gentian")
+			line(&b, "DTSTAMP:"+utc(time.Unix(ev.Updated, 0)))
+			line(&b, fmt.Sprintf("SEQUENCE:%d", ev.Sequence))
+			line(&b, "DTSTART;VALUE=DATE:"+from.Format("20060102"))
+			line(&b, "DTEND;VALUE=DATE:"+until.AddDate(0, 0, 1).Format("20060102"))
+			line(&b, "TRANSP:TRANSPARENT")
+			line(&b, "SUMMARY:"+esc(findGame(ev.Game).Name+" · "+ev.Title+suffix))
+			line(&b, "DESCRIPTION:"+esc(ev.Summary))
+			line(&b, "URL:"+origin+"/?event="+ev.ID)
+			if ev.Cancelled {
+				line(&b, "STATUS:CANCELLED")
+			}
+			line(&b, "END:VEVENT")
+		}
+		if full && se != nil && ee != nil {
+			if ev.Start != "" {
+				day(ev.ID, "", ev.Start, ev.End)
+			} else {
+				day(ev.ID, " · 截止", ev.End, "")
+			}
+			continue
+		}
+		if se != nil && p.CalendarMode != "end" {
+			day(ev.ID+"-start", " · 开始", ev.Start, "")
+		}
+		if ee != nil && p.CalendarMode != "start" && (ev.Start != ev.End || p.CalendarMode == "end") {
+			day(ev.ID+"-end", " · 截止", ev.End, "")
+		}
+		emit := func(uid, suffix string, from, to time.Time, before, last int) {
+			title := findGame(ev.Game).Name + " · " + ev.Title + suffix
+			line(&b, "BEGIN:VEVENT")
+			line(&b, "UID:"+uid+"@gentian")
+			line(&b, "DTSTAMP:"+utc(time.Unix(ev.Updated, 0)))
+			line(&b, fmt.Sprintf("SEQUENCE:%d", ev.Sequence))
+			line(&b, "DTSTART:"+utc(from))
+			if to.After(from) {
+				line(&b, "DTEND:"+utc(to))
+			}
+			line(&b, "SUMMARY:"+esc(title))
+			line(&b, "DESCRIPTION:"+esc(ev.Summary))
+			line(&b, "URL:"+origin+"/?event="+ev.ID)
+			if ev.Cancelled {
+				line(&b, "STATUS:CANCELLED")
+			} else if p.CalendarAlarms && !p.completed(ev) {
+				alarm := func(mins int, edge string) {
+					if mins <= 0 {
+						return
+					}
+					line(&b, "BEGIN:VALARM")
+					line(&b, "ACTION:DISPLAY")
+					line(&b, fmt.Sprintf("TRIGGER;RELATED=%s:-PT%dM", edge, mins))
+					line(&b, "DESCRIPTION:"+esc(title))
+					line(&b, "END:VALARM")
+				}
+				alarm(before, "START")
+				if to.After(from) {
+					alarm(last, "END")
+				}
+			}
+			line(&b, "END:VEVENT")
+		}
+		if full {
+			if se == nil {
+				emit(ev.ID, "", start, end, rule.Before, rule.Last)
+			} else if ee == nil {
+				emit(ev.ID, " · 截止", end, time.Time{}, rule.Last, 0)
+			}
+		} else {
+			if se == nil && p.CalendarMode != "end" {
+				emit(ev.ID+"-start", " · 开始", start, time.Time{}, rule.Before, 0)
+			}
+			if ee == nil && p.CalendarMode != "start" && (se != nil || !end.Equal(start)) {
+				emit(ev.ID+"-end", " · 截止", end, time.Time{}, rule.Last, 0)
+			}
+		}
+	}
+	b.WriteString("END:VCALENDAR\r\n")
+	return b.String()
+}
+func (a *App) ics(w http.ResponseWriter, r *http.Request) {
+	id, ok := strings.CutSuffix(r.PathValue("id"), ".ics")
+	if !ok || len(id) != 43 {
+		http.NotFound(w, r)
+		return
+	}
+	var raw string
+	var prefs Prefs
+	if a.db.QueryRow("SELECT prefs FROM accounts WHERE substr(calendar,1,64)=?", digest(id)).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &prefs) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	events, err := a.allEvents()
+	if internal(w, err) {
+		return
+	}
+	body := calendarBody(events, prefs, a.origin)
+	hash := sha256.Sum256([]byte(body))
+	tag := "\"" + hex.EncodeToString(hash[:]) + "\""
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(304)
+		return
+	}
+	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+	fmt.Fprint(w, body)
+}

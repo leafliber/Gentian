@@ -1,0 +1,753 @@
+@media (max-width: 1150px) {
+  :root {
+    --gap: 18px;
+    --rail: 31%;
+  }
+  .wrap {
+    width: 94%;
+  }
+  .head {
+    height: 68px;
+    gap: 13px;
+  }
+  .head nav {
+    margin-left: 22px;
+    gap: 23px;
+    font-size: 14px;
+  }
+  .logo {
+    font-size: 23px;
+  }
+  .logo img {
+    width: 36px;
+    height: 36px;
+  }
+  .search {
+    width: 180px;
+  }
+  main.wrap {
+    padding-top: 22px;
+  }
+  .feature {
+    --height: 300px;
+  }
+  .hero-copy {
+    padding-top: 34px;
+  }
+  .month {
+    padding: 16px;
+  }
+  .event-main {
+    gap: 14px;
+  }
+  .event {
+    gap: 10px;
+    padding-right: 14px;
+  }
+  .event-main img {
+    width: 22%;
+    aspect-ratio: 1.8;
+  }
+  .feedbar h2 {
+    font-size: 21px;
+  }
+  .padded {
+    padding: 18px;
+  }
+  .overview .setting {
+    gap: 10px;
+  }
+  .overview .setting .icon {
+    width: 36px;
+    height: 36px;
+  }
+  .filters button {
+    padding: 7px 10px;
+  }
+  .month h2 {
+    font-size: 16px;
+  }
+}
+@media (max-width: 1000px) {
+  .search {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    background: none;
+    color: var(--text);
+  }
+  .search span,
+  kbd {
+    display: none;
+  }
+  .hero h1 {
+    font-size: 32px;
+  }
+  .hero-copy {
+    padding: 30px 5% 65px;
+  }
+  .overview .setting > small {
+    font-size: 11px;
+  }
+  .legend {
+    gap: 10px;
+  }
+  .month {
+    padding: 14px 12px;
+  }
+  .month-grid {
+    font-size: 12.5px;
+  }
+  .arrows button {
+    padding: 0 3px;
+  }
+  .event-main h3 {
+    font-size: 15px;
+  }
+  .event-main img {
+    width: 24%;
+    aspect-ratio: 1.65;
+  }
+  .overview {
+    padding: 15px;
+  }
+  .overview .setting > small .dot {
+    display: none;
+  }
+  .overview .setting {
+    font-size: 13px;
+  }
+  .cal-card > svg {
+    width: 48px;
+  }
+  .cal-card {
+    padding: 15px;
+  }
+  .filters button {
+    padding-inline: 8px;
+  }
+  .feedbar {
+    gap: 6px;
+  }
+  .filter {
+    padding-inline: 9px;
+  }
+  .tag {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .game > div {
+    padding: 0 14px 14px;
+  }
+}
+@media (max-width: 870px) {
+  .head {
+    gap: 9px;
+  }
+  .head nav {
+    margin-left: 12px;
+    gap: 15px;
+  }
+  .head .create {
+    padding-inline: 11px;
+  }
+  .head .logo {
+    font-size: 21px;
+  }
+  .head .logo img {
+    width: 32px;
+    height: 32px;
+  }
+  :root {
+    --gap: 15px;
+    --rail: 32%;
+  }
+  .event-main img {
+    width: 21%;
+    min-height: 76px;
+  }
+  .event {
+    gap: 9px;
+    padding: 11px;
+  }
+  .event-main {
+    gap: 10px;
+  }
+  .event-main h3 {
+    font-size: 14px;
+  }
+  .event-main small,
+  .meta {
+    font-size: 11px;
+  }
+  .month h2 {
+    font-size: 15px;
+  }
+  .filters button {
+    padding-inline: 7px;
+    font-size: 12.5px;
+  }
+  .overview .bar h2 {
+    font-size: 16px;
+  }
+  .overview .quiet {
+    font-size: 12px;
+  }
+  .overview .setting .icon {
+    width: 31px;
+    height: 31px;
+  }
+  .overview .setting {
+    gap: 7px;
+  }
+  .cal-card p {
+    font-size: 12px;
+  }
+  .cal-card > svg {
+    display: none;
+  }
+  .setting {
+    font-size: 13px;
+  }
+  .legend {
+    font-size: 11px;
+  }
+  .choose .bar {
+    font-size: 14px;
+    padding: 12px;
+    gap: 8px;
+  }
+  .choose .bar .icon {
+    width: 32px;
+    height: 32px;
+  }
+  .admin .padded {
+    padding: 18px;
+  }
+}
+@media (max-width: 755px) {
+  :root {
+    --r: 15px;
+    --gap: 14px;
+  }
+  .wrap {
+    width: 92%;
+  }
+  .head {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    min-height: 60px;
+  }
+  .logo {
+    height: 59px;
+  }
+  .head .logo img {
+    width: 33px;
+    height: 33px;
+  }
+  .head nav {
+    width: 100%;
+    order: 5;
+    margin: 0;
+    height: 43px;
+    justify-content: space-around;
+    gap: 0;
+  }
+  .head .create {
+    font-size: 13px;
+    min-height: 35px;
+  }
+  .signin {
+    font-size: 13px;
+  }
+  .search svg {
+    width: 20px;
+    height: 20px;
+  }
+  main.wrap {
+    padding-top: 16px;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+  .feature,
+  .layout,
+  .admin .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .feature {
+    --height: 238px;
+  }
+  .feature .month {
+    display: none;
+  }
+  .feature + .feed {
+    margin-top: 20px;
+  }
+  .hero-copy {
+    padding: 26px 6% 56px;
+  }
+  .hero h1 {
+    font-size: 29px;
+    margin-top: 14px;
+  }
+  .hero-copy > div {
+    font-size: 14px;
+  }
+  .hero-copy button {
+    font-size: 13px;
+    min-height: 34px;
+    margin-top: 6px;
+    gap: 10px;
+  }
+  .hero-copy p {
+    font-size: 13px;
+    margin-top: 7px;
+  }
+  .hero-copy img {
+    width: 29px;
+    height: 29px;
+  }
+  .slides {
+    right: 14px;
+    bottom: 14px;
+  }
+  .slides button {
+    width: 31px;
+    height: 31px;
+  }
+  .dots {
+    bottom: 8px;
+  }
+  .month {
+    padding: 18px 20px;
+    min-height: 328px;
+  }
+  .month-grid {
+    font-size: 14px;
+  }
+  .month h2 {
+    font-size: 18px;
+  }
+  .legend {
+    font-size: 12px;
+    gap: 16px;
+  }
+  .month-grid b {
+    width: 29px;
+    height: 29px;
+    line-height: 29px;
+  }
+  .arrows button {
+    padding: 0 9px;
+  }
+  .feedbar {
+    margin-bottom: 12px;
+  }
+  .feedbar h2 {
+    font-size: 19px;
+  }
+  .filters button {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  .event-main img {
+    width: 26%;
+    aspect-ratio: 1.7;
+  }
+  .event-main h3 {
+    font-size: 15px;
+  }
+  .overview .setting .icon {
+    width: 38px;
+    height: 38px;
+  }
+  .overview .setting > small {
+    font-size: 13px;
+  }
+  .cal-card > svg {
+    display: block;
+  }
+  .cal-card,
+  .overview {
+    padding: 18px;
+  }
+  .games {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .choose {
+    display: flex;
+    align-items: center;
+  }
+  .choose > img {
+    width: 31%;
+    height: 82px;
+  }
+  .choose .bar {
+    flex: 1;
+  }
+  .choose .bar .icon {
+    display: none;
+  }
+  .sky {
+    min-height: 150px;
+    padding: 22px;
+  }
+  .sky h1 {
+    font-size: 26px;
+  }
+  .sky p {
+    font-size: 13px;
+  }
+  .sky .glass {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  .tabs {
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+    margin: 6px 0 17px;
+    height: 48px;
+  }
+  .titlebar {
+    margin-top: 20px;
+  }
+  .admin-label {
+    padding-left: 10px;
+  }
+  .head .quiet {
+    font-size: 13px;
+  }
+  .admin .titlebar p {
+    font-size: 13px;
+  }
+  .fields input {
+    font-size: 16px;
+  }
+  .gate {
+    margin: 30px auto;
+  }
+}
+@media (max-width: 560px) {
+  .head {
+    gap: 0 6px;
+  }
+  .head .logo {
+    font-size: 21px;
+    gap: 6px;
+  }
+  .head nav {
+    font-size: 13.5px;
+  }
+  .head .create {
+    font-size: 12px;
+    gap: 4px;
+    padding: 0 10px;
+  }
+  .signin svg {
+    display: none;
+  }
+  .avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .feature {
+    --height: 213px;
+  }
+  .hero {
+    background-position: 60% 30%;
+  }
+  .hero:before {
+    background:
+      linear-gradient(90deg, #101833df, #14224035 85%), linear-gradient(0deg, #1017294d, transparent);
+  }
+  .hero h1 {
+    font-size: 25px;
+  }
+  .hero-copy {
+    padding: 21px 19px 49px;
+  }
+  .hero-copy > div {
+    gap: 8px;
+    font-size: 13px;
+  }
+  .hero-copy > div span {
+    font-size: 11px;
+  }
+  .hero-copy button {
+    font-size: 12px;
+    margin-top: 2px;
+    padding: 0 12px;
+  }
+  .hero p {
+    font-size: 12px;
+  }
+  .feedbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .feedbar .filter {
+    margin-left: auto;
+  }
+  .filters {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    gap: 0;
+  }
+  .filters button {
+    flex: auto;
+    padding: 8px 3px;
+  }
+  .event {
+    padding: 10px;
+    position: relative;
+    margin-bottom: 10px;
+    border-radius: 13px;
+    gap: 0;
+  }
+  .event-main {
+    align-items: center;
+    gap: 11px;
+  }
+  .event-main h3 {
+    font-size: 14px;
+    margin: 6px 0;
+  }
+  .event-main > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .event-main img {
+    width: 29%;
+    aspect-ratio: 1.15;
+    min-height: 85px;
+  }
+  .event-main small {
+    font-size: 11px;
+    letter-spacing: -0.02em;
+  }
+  .event-main small svg {
+    display: none;
+  }
+  .event-main .meta {
+    gap: 5px;
+    padding-right: 28px;
+    font-size: 11px;
+    min-height: 20px;
+  }
+  .event-main .tag {
+    position: absolute;
+    left: 15px;
+    top: 15px;
+    border: 1px solid #ffffff22;
+    font-size: 10.5px;
+  }
+  .ring {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    padding: 0;
+    border: 0;
+    width: 33px;
+    min-height: 32px;
+    height: 32px;
+  }
+  .ring svg {
+    width: 17px;
+    height: 17px;
+  }
+  .sky {
+    display: block;
+    padding: 18px;
+    min-height: 140px;
+  }
+  .sky h1 {
+    font-size: 24px;
+  }
+  .sky p {
+    margin: 4px 0 15px;
+  }
+  .sky .glass {
+    min-height: 31px;
+    font-size: 12px;
+  }
+  .choose > img {
+    height: 68px;
+  }
+  .rule {
+    padding: 14px;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .rule .icon {
+    width: 36px;
+    height: 36px;
+  }
+  .rule h3 {
+    font-size: 14px;
+  }
+  .rule p,
+  .rule small {
+    font-size: 12px;
+  }
+  .rule .outline {
+    min-height: 32px;
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .rule .outline svg {
+    display: none;
+  }
+  .titlebar h2 {
+    font-size: 16px;
+  }
+  .titlebar .muted {
+    font-size: 11px;
+  }
+  .dialog-body {
+    padding: 19px;
+  }
+  .login-art {
+    margin: -19px -19px 16px;
+    height: 100px;
+    padding: 17px 19px;
+  }
+  .steps {
+    font-size: 12px;
+  }
+  .steps i {
+    margin-right: 4px;
+    width: 19px;
+    height: 19px;
+  }
+  .pick,
+  .setting.pick {
+    font-size: 13px;
+    padding: 11px 9px;
+    gap: 7px;
+  }
+  .actions {
+    gap: 8px;
+  }
+  .actions button {
+    font-size: 13px;
+    padding-inline: 12px;
+  }
+  .dialog-body input:not([type='checkbox']),
+  .gate input,
+  .admin input:not([type='checkbox']),
+  .finding input {
+    font-size: 16px;
+  }
+  .inline-filter {
+    gap: 7px;
+  }
+  .inline-filter .select-menu {
+    --select-pad: 7px;
+    --select-gap: 4px;
+  }
+  .admin-label {
+    font-size: 12px;
+  }
+  .admin .padded {
+    padding: 16px;
+  }
+  .fields {
+    gap: 7px;
+  }
+  .fields label,
+  .fields .reminder-field {
+    font-size: 12px;
+  }
+  .admin .titlebar .outline {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+  .admin .titlebar h1 {
+    font-size: 23px;
+  }
+  .metric {
+    font-size: 13px;
+  }
+  .audit small {
+    font-size: 11px;
+  }
+  footer.wrap {
+    font-size: 11px;
+  }
+}
+@media (max-width: 390px) {
+  .head .create {
+    width: 33px;
+    min-height: 33px;
+    padding: 0;
+  }
+  .create span {
+    display: none;
+  }
+  .admin-label {
+    display: none;
+  }
+  .choices {
+    gap: 0 5px;
+  }
+  .choices .pick {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .event-main .meta {
+    font-size: 10.5px;
+  }
+  .event-main .tag {
+    left: 12px;
+    top: 13px;
+  }
+  .event-main img {
+    width: 25%;
+    min-height: 76px;
+  }
+  .event-main h3 {
+    font-size: 13px;
+  }
+  .event-main small {
+    font-size: 10.5px;
+  }
+  .event {
+    padding: 9px;
+  }
+  .event-main {
+    gap: 8px;
+  }
+  .hero h1 {
+    font-size: 23px;
+  }
+  .sky .glass {
+    font-size: 12px;
+  }
+  .month {
+    padding: 13px;
+  }
+  .tabs {
+    font-size: 13px;
+  }
+  .fields:not(.two) {
+    display: block;
+  }
+  .fields:not(.two) label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+  }
+  .fields:not(.two) input {
+    margin: 0;
+    width: 46%;
+  }
+}
