@@ -39,6 +39,17 @@ import {
   toast,
 } from './store'
 import { setup } from './setup'
+import { codeSummary } from './codes'
+import { drops } from './store'
+defineEmits<{ open: [id: string] }>()
+function resetCode(id: string) {
+  run(async () => {
+    const p = prefs()
+    if (p.dropRules) delete p.dropRules[id]
+    await savePrefs(p)
+    toast('已恢复游戏设置')
+  })
+}
 const alertCount = computed(
   () => items.value.filter((e) => !e.cancelled && !e.tentative && !completed(e) && match(e)).length,
 )
@@ -196,8 +207,9 @@ function detach(path: string) {
           <img class="icon" :src="logo(String(id))" alt="" />
           <div>
             <h3>{{ name(String(id)) }}</h3>
-            <p>{{ rule.types.map((k) => labels[k]).join('、') }}</p>
-            <small>{{
+            <p v-if="rule.types.length">{{ rule.types.map((k) => labels[k]).join('、') }}</p>
+            <p v-if="rule.codes">前瞻兑换码 · {{ codeSummary(rule.codes) }}</p>
+            <small v-if="rule.types.length">{{
               [
                 rule.before ? '开始前 ' + rule.before + ' 分钟' : '',
                 rule.last ? '结束前 ' + rule.last / 60 + ' 小时' : '',
@@ -211,6 +223,18 @@ function detach(path: string) {
             ><button class="quiet" @click="remove(String(id))" :disabled="busy">取消订阅</button>
           </div>
         </div>
+        <template v-if="Object.keys(me.prefs.dropRules ?? {}).length">
+          <h3>单场兑换码提醒</h3>
+          <div v-for="(r, id) in me.prefs.dropRules" :key="id" class="setting">
+            <span
+              ><button class="link" @click="$emit('open', String(id))">
+                {{ name(String(id).split('-')[1]) }} ·
+                {{ drops.find((d) => d.id === id)?.version }} 前瞻</button
+              ><small>{{ codeSummary(r) || '本场关闭' }}</small></span
+            >
+            <button class="quiet" :disabled="busy" @click="resetCode(String(id))">恢复游戏设置</button>
+          </div>
+        </template>
       </section>
       <aside>
         <section class="panel padded">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import CodeSource from './CodeSource.vue'
 import ArtworkEditor from './ArtworkEditor.vue'
 import { logo, cover } from '../store'
 import { ArrowRight, CloudDownload, Play, Pause, Images, RefreshCw } from '@lucide/vue'
@@ -37,8 +38,9 @@ function toggle(s: Source) {
 <template>
   <div v-if="status">
     <div class="admin-hint">
-      每 {{ status.config.interval }} 分钟自动采集一次。版本更新时自动检查图片，平时每 6
-      小时检查。暂停采集后仍可手动同步公告和图片。
+      公告每 {{ status.config.interval }} 分钟采集一次。前瞻兑换码通常每 30
+      分钟检查一次，直播临近时约每分钟检查。游戏图片随版本更新，平时每 6
+      小时检查。暂停游戏后仍可手动同步。
     </div>
     <div class="game-admin-grid">
       <section v-for="s in status.sources" :key="s.id" class="panel source-card">
@@ -107,6 +109,7 @@ function toggle(s: Source) {
             <small>{{ s.art.checked ? '图片检查 ' + stamp(s.art.checked) : '等待图片同步' }}</small>
             <small v-if="s.art.error" class="error">{{ s.art.error }}。已保留可用图片。</small>
           </div>
+          <CodeSource v-if="s.codes" :source="s" :key="s.id" />
           <small v-if="s.error" class="error">{{ s.error }}</small>
           <div class="game-controls">
             <button class="outline" :disabled="busy" @click="toggle(s)">

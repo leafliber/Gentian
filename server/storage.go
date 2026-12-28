@@ -223,10 +223,18 @@ func (a *App) initializeStorage() error {
 			return errors.New("cannot decrypt AI settings, restore the matching master-key")
 		}
 	}
+	smtp, err := a.loadSMTP(tx)
+	if err != nil {
+		return err
+	}
 	if err = checkDatabase(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.smtp.Store(&smtp)
+	return nil
 }
 
 func (a *App) verifyStorage() error { return checkDatabase(a.db) }

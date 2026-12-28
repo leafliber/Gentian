@@ -2,16 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	webpush "github.com/SherClockHolmes/webpush-go"
-	"net"
-	"net/mail"
-	"net/smtp"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -34,56 +27,6 @@ func (a *App) initVAPID() error {
 		return errors.New("invalid VAPID key file")
 	}
 	return nil
-}
-func sendMail(to, subject, body string) error {
-	host := os.Getenv("SMTP_HOST")
-	port := env("SMTP_PORT", "587")
-	from, e := mail.ParseAddress(env("SMTP_FROM", os.Getenv("SMTP_USER")))
-	if e != nil || host == "" {
-		return errors.New("SMTP not configured")
-	}
-	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	dialer := net.Dialer{Timeout: 8 * time.Second}
-	conn, e := dialer.Dial("tcp", net.JoinHostPort(host, port))
-	if e != nil {
-		return e
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(18 * time.Second))
-	if port == "465" {
-		conn = tls.Client(conn, cfg)
-	}
-	c, e := smtp.NewClient(conn, host)
-	if e != nil {
-		return e
-	}
-	defer c.Close()
-	if port != "465" {
-		if e = c.StartTLS(cfg); e != nil {
-			return e
-		}
-	}
-	if user := os.Getenv("SMTP_USER"); user != "" {
-		if e = c.Auth(smtp.PlainAuth("", user, os.Getenv("SMTP_PASSWORD"), host)); e != nil {
-			return e
-		}
-	}
-	if e = c.Mail(from.Address); e != nil {
-		return e
-	}
-	if e = c.Rcpt(to); e != nil {
-		return e
-	}
-	w, e := c.Data()
-	if e != nil {
-		return e
-	}
-	encode := base64.StdEncoding.EncodeToString
-	_, e = fmt.Fprintf(w, "From: Gentian <%s>\r\nTo: <%s>\r\nDate: %s\r\nSubject: =?UTF-8?B?%s?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n%s\r\n", from.Address, to, time.Now().Format(time.RFC1123Z), encode([]byte(subject)), encode([]byte(body)))
-	if e != nil {
-		return e
-	}
-	return w.Close()
 }
 
 type due struct {
@@ -160,6 +103,7 @@ func (a *App) dispatch(ctx context.Context) {
 		return
 	}
 	a.dispatchChanges(ctx, all)
+	a.dispatchCodes(ctx, all, now())
 	events, e := a.allEvents()
 	if e != nil {
 		return
@@ -168,6 +112,9 @@ func (a *App) dispatch(ctx context.Context) {
 		for _, ev := range events {
 			if ctx.Err() != nil {
 				return
+			}
+			if ev.Kind == "code" {
+				continue
 			}
 			rule, ok := t.prefs.match(ev)
 			if !ok || t.prefs.completed(ev) {
@@ -183,7 +130,11 @@ func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 	var rev int
 	var raw string
 	var prefs Prefs
-	if a.db.QueryRow(`SELECT sequence FROM events WHERE id=? AND NOT EXISTS(
+	if ev.Drop != "" && ev.ID == ev.Drop+"-live" {
+		if a.db.QueryRow("SELECT json_extract(body,'$.revision') FROM code_drops WHERE id=?", ev.Drop).Scan(&rev) != nil || rev != ev.Sequence {
+			return
+		}
+	} else if a.db.QueryRow(`SELECT sequence FROM events WHERE id=? AND NOT EXISTS(
       SELECT 1 FROM doc_revisions v WHERE v.doc=events.doc AND rev>1 AND settled=0 AND rev=(SELECT max(rev) FROM doc_revisions WHERE doc=events.doc))`, ev.ID).Scan(&rev) != nil || rev != ev.Sequence {
 		return
 	}
@@ -208,6 +159,10 @@ func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 	a.deliver(ctx, t, ev, key, "游戏日程提醒", title, body)
 }
 func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, title, body string) {
+	smtp := a.smtp.Load()
+	if t.id == "email" && !smtp.Enabled {
+		return // Do not consume delivery attempts while email is paused.
+	}
 	res, e := a.db.Exec(`INSERT INTO deliveries VALUES(?,?,?,?,1,?,0) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,retry=excluded.retry WHERE done=0 AND retry<=? AND attempts<3`, key, t.uid, t.id, now(), now()+90, now())
 	if e != nil {
 		return
@@ -222,7 +177,7 @@ func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, tit
 		if a.db.QueryRow("SELECT email FROM accounts WHERE id=?", t.uid).Scan(&email) != nil || email != t.data {
 			return
 		}
-		e = a.mail(email, "Gentian · "+subject, title+"\n"+body+"\n"+url+"\n\n管理订阅或关闭邮件提醒 "+a.origin+"/subscriptions")
+		e = a.mail(ctx, *smtp, email, "Gentian · "+subject, title+"\n"+body+"\n"+url+"\n\n管理订阅或关闭邮件提醒 "+a.origin+"/subscriptions")
 	} else {
 		var current string
 		var sub webpush.Subscription

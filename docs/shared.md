@@ -7,12 +7,12 @@
 使用 Linux、systemd、Git、Docker Engine、Compose 2.24.4+、支持 `log_skip` 的 Caddy 和带 sqlite3 的 Python 3.10+。下面以 root 管理的 `/opt/gentian` 为例。部署账号需要能创建由 UID 10001 持有的目录。只有受信任的维护者应能写入仓库和配置。
 
 ```sh
-git clone --branch v0.1.4 https://github.com/leafliber/Gentian.git /opt/gentian
+git clone --branch v0.1.5 https://github.com/leafliber/Gentian.git /opt/gentian
 cd /opt/gentian
 ./scripts/gentian.py setup --shared
 ```
 
-- 将 `.gentian/site.env` 的 `PUBLIC_URL` 和 `VAPID_CONTACT` 改为自己的实际域名，配置管理来源 `ADMIN_ALLOWED_CIDRS`，按需填写 SMTP。示例默认只允许回环地址访问后台。
+- 将 `.gentian/site.env` 的 `PUBLIC_URL` 和 `VAPID_CONTACT` 改为自己的实际域名，配置管理来源 `ADMIN_ALLOWED_CIDRS`。示例默认只允许回环地址访问后台。部署后可在 `/admin/mail` 试发并保存 SMTP 配置。后台保存的凭据随数据库和站点主密钥一起备份，不需要另加挂载。
 - 检查 `.gentian/ops.env` 中的项目名、自动更新与签名检查选项。首次部署后保持项目名不变。`.gentian/` 存放配置、版本记录和锁，请保持其私有权限。
 - 将示例标签换成 [Releases](https://github.com/leafliber/Gentian/releases) 中需要安装的稳定版本。服务器自动下载对应架构的 Docker 归档，详见[镜像分发与资源限制](production.md#镜像分发与资源限制)。
 - 为 Caddy 和 Gentian 建立专用的外部网络。下面的地址仅作示范，请避开主机已有网段。动态地址池预留了 `.2` 给 Caddy。Gentian 通过另一个默认网桥访问外部服务。

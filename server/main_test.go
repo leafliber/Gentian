@@ -236,7 +236,7 @@ func TestAccountsAndCalendar(t *testing.T) {
 	if call(a, "DELETE", "me/email", "", "", cookie).Code != 409 {
 		t.Fatal("removed last method")
 	}
-	rule := Rule{[]string{"event"}, 60, 1440}
+	rule := Rule{Types: []string{"event"}, Before: 60, Last: 1440}
 	v := map[string]any{"prefs": Prefs{Games: map[string]Rule{"ys": rule}}, "revision": 0}
 	if call(a, "PUT", "me/subscriptions", pack(v), "", cookie).Code != 200 || call(a, "PUT", "me/subscriptions", pack(v), "", cookie).Code != 409 {
 		t.Fatal("prefs compare-and-swap")

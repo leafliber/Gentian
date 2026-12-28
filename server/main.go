@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -45,10 +46,13 @@ type App struct {
 	key                 []byte
 	wa                  *webauthn.WebAuthn
 	client, media       *http.Client
-	mail                func(string, string, string) error
+	smtp                atomic.Pointer[smtpConfig]
+	mail                func(context.Context, smtpConfig, string, string, string) error
 	vapidPriv, vapidPub string
 	wake, parse         chan struct{}
 	syncGame            chan string
+	codeWake            map[string]chan bool
+	codeRunning         sync.Map
 	artJobs             sync.Map
 	artDecode           sync.Mutex
 	configMu            sync.Mutex
@@ -125,8 +129,12 @@ func openApp(dir, origin string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{storage: paths, access: access, origin: origin, wake: make(chan struct{}, 1), parse: make(chan struct{}, 1), mail: sendMail}
+	a := &App{storage: paths, access: access, origin: origin, wake: make(chan struct{}, 1), parse: make(chan struct{}, 1), mail: sendSMTP}
 	a.syncGame = make(chan string, len(games))
+	a.codeWake = map[string]chan bool{}
+	for _, game := range codeGames {
+		a.codeWake[game] = make(chan bool, 1)
+	}
 	a.admin = os.Getenv("ADMIN_TOKEN")
 	if a.admin == "" {
 		if a.admin, err = a.secret(adminFile, token); err != nil {
@@ -204,9 +212,13 @@ func (a *App) handler() http.Handler {
 	a.managementRoutes(mux)
 	mux.HandleFunc("PUT /api/v1/admin/config", a.saveConfig)
 	mux.HandleFunc("POST /api/v1/admin/test", a.testAI)
+	mux.HandleFunc("GET /api/v1/admin/smtp", a.getSMTP)
+	mux.HandleFunc("PUT /api/v1/admin/smtp", a.saveSMTP)
+	mux.HandleFunc("POST /api/v1/admin/smtp/test", a.testSMTP)
 	mux.HandleFunc("POST /api/v1/admin/sync", func(w http.ResponseWriter, r *http.Request) { notify(a.wake); respond(w, true) })
 	a.authRoutes(mux)
 	a.subscriptionRoutes(mux)
+	a.codeRoutes(mux)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	root, _ := fs.Sub(assets, "static")
 	files := http.FileServerFS(root)
@@ -360,6 +372,9 @@ func main() {
 			return
 		}
 		workers.Go(func() { a.syncLoop(ctx) })
+		for _, game := range codeGames {
+			workers.Go(func() { a.codeLoop(ctx, game) })
+		}
 		workers.Go(func() { a.artLoop(ctx) })
 		// A long gallery must not stall other games or newly edited notices.
 		for range 3 {

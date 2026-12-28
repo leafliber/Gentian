@@ -18,6 +18,7 @@ import {
   type DocumentData,
 } from './manage'
 import Trace from './Trace.vue'
+import CodeRecords from './CodeRecords.vue'
 import RevisionHistory from './RevisionHistory.vue'
 import Pager from './Pager.vue'
 const props = defineProps<{ id: string }>()
@@ -248,6 +249,10 @@ function historyPage(p: number) {
           </div>
         </section>
       </div>
+      <section class="panel board process-history" v-if="data.codeDrops?.length">
+        <h2>前瞻兑换码</h2>
+        <CodeRecords :items="data.codeDrops" />
+      </section>
       <RevisionHistory v-if="data.info.revision > 1" :id="id" :key="id" />
       <section class="panel process-history" ref="history">
         <div class="bar panel-title">
@@ -276,7 +281,7 @@ function historyPage(p: number) {
             </article>
             <small v-if="l.retry">计划重试 {{ stamp(l.retry, true) }}</small>
             <details v-if="l.trace">
-              <summary>查看本次解析结果</summary>
+              <summary>查看处理明细</summary>
               <Trace :trace="l.trace" />
             </details>
           </div>

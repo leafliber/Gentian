@@ -6,6 +6,7 @@ import {
   Newspaper,
   Users,
   SlidersHorizontal,
+  Mail,
   LogOut,
   ArrowUpRight,
   RefreshCw,
@@ -39,6 +40,7 @@ import Documents from './admin/Documents.vue'
 import DocumentDetail from './admin/DocumentDetail.vue'
 import UsersPage from './admin/Users.vue'
 import Settings from './admin/Settings.vue'
+import MailService from './admin/MailService.vue'
 import './admin/admin.css'
 
 const nav = [
@@ -47,6 +49,7 @@ const nav = [
   { url: '/admin/announcements', label: '公告数据', icon: Newspaper, component: Documents },
   { url: '/admin/users', label: '用户管理', icon: Users, component: UsersPage },
   { url: '/admin/settings', label: '解析设置', icon: SlidersHorizontal, component: Settings },
+  { url: '/admin/mail', label: '邮件服务', icon: Mail, component: MailService },
 ]
 const documentId = computed(() => path.value.match(/^\/admin\/announcements\/([\w-]+)$/)?.[1] || '')
 const current = computed(() =>
@@ -107,11 +110,6 @@ onUnmounted(() => {
         /></label>
         <p class="error" role="alert" v-if="error">{{ error }}</p>
         <button class="primary wide" :disabled="busy"><KeyRound />进入管理页<ArrowRight /></button>
-        <details class="access-help">
-          <summary>如何获取本机 Docker 管理令牌？</summary>
-          <p>在项目目录中运行以下命令，复制输出的令牌。若部署时设置了 ADMIN_TOKEN，请使用该值。</p>
-          <code>docker compose exec gentian /app/gentian admin-token</code>
-        </details>
       </form>
     </main>
   </template>
@@ -137,7 +135,7 @@ onUnmounted(() => {
           <div class="engine">
             <span class="admin-lamp" :class="activeAI ? 'ai' : 'rules'"></span
             >{{ activeAI ? 'AI 优先' : '规则运行中'
-            }}<small>{{ status.smtp ? '邮件服务已配置' : '邮件服务未配置' }}</small>
+            }}<small>{{ status.smtp ? '邮件服务已启用' : '邮件服务未启用' }}</small>
           </div>
           <a href="/"><ArrowUpRight />返回站点</a>
           <button @click="logout" :disabled="busy"><LogOut />退出管理</button>

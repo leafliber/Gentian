@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -256,7 +255,11 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 		if v.Tentative && !v.Cancelled {
 			pending++
 		}
-		merged += len(v.Aliases)
+		for _, alias := range v.Aliases {
+			if alias != v.Drop+"-live" {
+				merged++
+			}
+		}
 	}
 	art, e := a.artStatus()
 	if internal(w, e) {
@@ -266,38 +269,52 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 		id := g["id"].(string)
 		g["publicEvents"] = countsByGame[id]
 		g["art"] = art[id]
+		if supportsCodes(id) {
+			source, err := a.codeStatus(id)
+			if internal(w, err) {
+				return
+			}
+			g["codes"] = source
+		}
 	}
-	respond(w, map[string]any{"storage": a.storageStatus(), "publicEvents": len(visible), "pending": pending, "merged": merged, "config": c, "sources": list, "counts": counts, "calls": calls, "inputs": inputs, "outputs": outputs, "events": total, "logs": logs, "smtp": os.Getenv("SMTP_HOST") != "", "documents": documents, "users": users, "channels": map[string]int{"email": mail, "calendar": calendars, "push": push, "paused": paused}, "week": week})
+	respond(w, map[string]any{"storage": a.storageStatus(), "publicEvents": len(visible), "pending": pending, "merged": merged, "config": c, "sources": list, "counts": counts, "calls": calls, "inputs": inputs, "outputs": outputs, "events": total, "logs": logs, "smtp": a.smtp.Load().Enabled, "documents": documents, "users": users, "channels": map[string]int{"email": mail, "calendar": calendars, "push": push, "paused": paused}, "week": week})
 }
 
 func denyRedirect(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 
-// Admin-configured Responses URLs and user-supplied push endpoints may only
-// connect to public hosts. Check the resolved IP at dial time and pin the dial.
+// Use the same pinning policy for web-configured SMTP, Responses and push.
+func publicIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() &&
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("64:ff9b::/96").Contains(ip)
+}
+
+func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	dial := net.Dialer{Timeout: 10 * time.Second}
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !publicIP(ip) {
+			continue
+		}
+		conn, e := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if e == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("unreachable public endpoint")
+}
+
 func safeTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
-	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		dial := net.Dialer{Timeout: 10 * time.Second}
-		for _, ip := range ips {
-			ip = ip.Unmap()
-			if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("64:ff9b::/96").Contains(ip) {
-				continue
-			}
-			conn, e := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if e == nil {
-				return conn, nil
-			}
-		}
-		return nil, fmt.Errorf("unreachable public endpoint")
-	}
+	t.DialContext = dialPublic
 	return t
 }

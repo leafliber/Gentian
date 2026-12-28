@@ -60,6 +60,7 @@ func mailingList(t *testing.T, a *App, id string) Prefs {
 	return p
 }
 func TestOfficialChangeLifecycle(t *testing.T) {
+	t.Setenv("SMTP_HOST", "smtp.example.org")
 	a := testApp(t)
 	d := notice()
 	first := runNotice(t, a, d)
@@ -116,7 +117,7 @@ func TestOfficialChangeLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	sent := 0
-	a.mail = func(to, subject, body string) error {
+	a.mail = func(_ context.Context, _ smtpConfig, to, subject, body string) error {
 		sent++
 		if to != "fan@example.org" || !strings.Contains(subject, "时间变更") || !strings.Contains(body, "04-10") || !strings.Contains(body, "04-12") || !strings.Contains(body, v.ID) {
 			t.Fatal(to, subject, body)
@@ -136,6 +137,7 @@ func TestOfficialChangeLifecycle(t *testing.T) {
 }
 
 func TestCoalescedChangesSurviveRestart(t *testing.T) {
+	t.Setenv("SMTP_HOST", "smtp.example.org")
 	a := testApp(t)
 	d := notice()
 	original := runNotice(t, a, d)
@@ -159,7 +161,7 @@ func TestCoalescedChangesSurviveRestart(t *testing.T) {
 	}
 	defer b.db.Close()
 	n := 0
-	b.mail = func(to, subject, body string) error {
+	b.mail = func(_ context.Context, _ smtpConfig, to, subject, body string) error {
 		n++
 		if !strings.Contains(body, "04-10") || !strings.Contains(body, "04-15") || strings.Contains(body, "04-13") {
 			t.Fatal(body)

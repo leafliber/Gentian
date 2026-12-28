@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -17,11 +16,14 @@ import (
 )
 
 type Rule struct {
-	Types  []string `json:"types"`
-	Before int      `json:"before"`
-	Last   int      `json:"last"`
+	Codes  *codeRule `json:"codes,omitempty"`
+	Types  []string  `json:"types"`
+	Before int       `json:"before"`
+	Last   int       `json:"last"`
 }
 type Prefs struct {
+	DropRules      map[string]codeRule `json:"dropRules,omitempty"`
+	redeemed       map[string]bool
 	Games          map[string]Rule `json:"games"`
 	Overrides      map[string]bool `json:"overrides"`
 	Email          bool            `json:"email"`
@@ -32,11 +34,19 @@ type Prefs struct {
 }
 
 func (p Prefs) completed(ev Event) bool {
-	return p.Completed[ev.ID] || slices.ContainsFunc(ev.Aliases, func(id string) bool { return p.Completed[id] })
+	return p.redeemed[ev.ID] || p.Completed[ev.ID] || slices.ContainsFunc(ev.Aliases, func(id string) bool { return p.Completed[id] })
 }
 
 func (p Prefs) match(ev Event) (Rule, bool) {
 	rule, sub := p.Games[ev.Game]
+	if ev.Kind == "code" {
+		r := p.codePrefs(ev.Game, ev.Drop)
+		minutes := 0
+		if r.Deadline {
+			minutes = 60
+		}
+		return Rule{Last: minutes}, r.Calendar
+	}
 	if ev.Tentative {
 		return rule, false
 	}
@@ -54,8 +64,20 @@ func (p Prefs) valid() bool {
 	if !slices.Contains([]string{"", "full", "both", "start", "end"}, p.CalendarMode) || len(p.Completed) > 1000 || len(p.Overrides) > 500 || len(p.Games) > len(games) {
 		return false
 	}
+	if len(p.DropRules) > 300 {
+		return false
+	}
+	for id, r := range p.DropRules {
+		parts := dropIDPattern.FindStringSubmatch(id)
+		if parts == nil || !supportsCodes(parts[1]) || !r.valid() {
+			return false
+		}
+	}
 	for id, g := range p.Games {
-		if findGame(id).ID == "" || len(g.Types) == 0 || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
+		if g.Codes != nil && (!supportsCodes(id) || !g.Codes.valid()) {
+			return false
+		}
+		if findGame(id).ID == "" || (len(g.Types) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
 			return false
 		}
 		for _, k := range g.Types {
@@ -76,7 +98,7 @@ func (a *App) subscriptionRoutes(m *http.ServeMux) {
 }
 func (a *App) me(w http.ResponseWriter, r *http.Request) {
 	id := a.uid(r)
-	res := map[string]any{"smtp": os.Getenv("SMTP_HOST") != "", "vapid": a.vapidPub, "id": id}
+	res := map[string]any{"smtp": a.smtp.Load().Enabled, "vapid": a.vapidPub, "id": id}
 	if id != "" {
 		var raw, email, calendar string
 		var revision, push int
@@ -88,6 +110,11 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		if internal(w, e) {
 			return
 		}
+		marks, e := a.codeMarks(id)
+		if internal(w, e) {
+			return
+		}
+		res["codeMarks"] = marks
 		res["email"] = email
 		res["push"] = push > 0
 		res["notificationsPaused"] = paused
@@ -133,9 +160,22 @@ func (a *App) savePrefs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请检查订阅参数，单项提醒最多 500 条，完成标记最多 1000 条")
 		return
 	}
-	if req.Prefs.Email && os.Getenv("SMTP_HOST") == "" {
-		fail(w, 400, "尚未配置邮件服务")
-		return
+	for id, rule := range req.Prefs.Games {
+		if rule.Types == nil {
+			rule.Types = []string{}
+			req.Prefs.Games[id] = rule
+		}
+	}
+	if req.Prefs.Email && !a.smtp.Load().Enabled {
+		// An outage must not prevent editing unrelated preferences.
+		var alreadyEnabled bool
+		if internal(w, a.db.QueryRow("SELECT coalesce(json_extract(prefs,'$.email'),0) FROM accounts WHERE id=?", uid).Scan(&alreadyEnabled)) {
+			return
+		}
+		if !alreadyEnabled {
+			fail(w, 400, "尚未配置邮件服务")
+			return
+		}
 	}
 	result, e := a.db.Exec("UPDATE accounts SET prefs=?,rev=rev+1 WHERE id=? AND rev=? AND (?=0 OR email IS NOT NULL)", pack(req.Prefs), uid, req.Revision, req.Prefs.Email)
 	if internal(w, e) {
@@ -327,15 +367,27 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var raw string
+	var raw, uid string
 	var prefs Prefs
-	if a.db.QueryRow("SELECT prefs FROM accounts WHERE calendar IS NOT NULL AND substr(calendar,1,64)=?", digest(id)).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &prefs) != nil {
+	if a.db.QueryRow("SELECT id,prefs FROM accounts WHERE calendar IS NOT NULL AND substr(calendar,1,64)=?", digest(id)).Scan(&uid, &raw) != nil || json.Unmarshal([]byte(raw), &prefs) != nil {
 		http.NotFound(w, r)
 		return
 	}
 	events, err := a.allEvents()
 	if internal(w, err) {
 		return
+	}
+	marks, err := a.codeMarks(uid)
+	if internal(w, err) {
+		return
+	}
+	drops, err := recentDrops(a.db, now())
+	if internal(w, err) {
+		return
+	}
+	prefs.redeemed = map[string]bool{}
+	for _, d := range drops {
+		prefs.redeemed[d.ID] = !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return !c.Revoked && !marks[c.ID] })
 	}
 	body := calendarBody(events, prefs, a.origin)
 	hash := sha256.Sum256([]byte(body))

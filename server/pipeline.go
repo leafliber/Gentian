@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -179,13 +181,19 @@ func (a *App) process(ctx context.Context) (bool, error) {
 	if e = publish(t, d, events, state, edited, &trace); e != nil {
 		return false, e
 	}
+	if len(trace.Retained) > 0 {
+		note += fmt.Sprintf(" · 沿用此前 %d 项日程", len(trace.Retained))
+		if _, e = t.Exec("UPDATE docs SET note=? WHERE id=?", note, d.ID); e != nil {
+			return false, e
+		}
+	}
 	if state != "retry" {
 		if _, e = t.Exec("UPDATE doc_revisions SET settled=1 WHERE doc=? AND rev=?", d.ID, trace.Revision); e != nil {
 			return false, e
 		}
 	}
 	trace.Duration = time.Since(started).Milliseconds()
-	// Capture the effective state, including corrections and cancellations.
+	// Snapshot of this document after publication, before cross-document review.
 	trace.Results, e = fetchEvents(t, "WHERE doc=? ORDER BY id", d.ID)
 	if e != nil {
 		return false, e
@@ -243,7 +251,17 @@ func baseSchedules(q queryer) ([]Event, error) {
 	}
 	return publicSchedules(all), nil
 }
-func (a *App) allEvents() ([]Event, error) { return reviewedSchedules(a.db) }
+func (a *App) allEvents() ([]Event, error) {
+	list, e := reviewedSchedules(a.db)
+	if e != nil {
+		return nil, e
+	}
+	drops, e := recentDrops(a.db, now())
+	if e != nil {
+		return nil, e
+	}
+	return projectDrops(list, drops), nil
+}
 func (a *App) listEvents(w http.ResponseWriter, r *http.Request) {
 	all, e := a.allEvents()
 	if internal(w, e) {
@@ -267,7 +285,27 @@ func (a *App) listEvents(w http.ResponseWriter, r *http.Request) {
 	respond(w, result)
 }
 func (a *App) detail(w http.ResponseWriter, r *http.Request) {
-	evs, e := fetchEvents(a.db, "WHERE id=?", r.PathValue("id"))
+	id := r.PathValue("id")
+	if strings.HasPrefix(id, "codes-") {
+		ds, e := loadDrops(a.db, "WHERE id=?", strings.TrimSuffix(id, "-live"))
+		if internal(w, e) {
+			return
+		}
+		if len(ds) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		d := ds[0]
+		status, _ := a.codeStatus(d.Game)
+		d.Checked = status.Success
+		ev := d.deadline()
+		if strings.HasSuffix(id, "-live") || ev.End == "" && len(d.Codes) == 0 && d.Start != "" {
+			ev = Event{ID: id, Kind: "live", Title: d.title() + "特别节目", Start: d.Start, Drop: d.ID, Game: d.Game, Method: "official", Updated: d.Updated}
+		}
+		respond(w, map[string]any{"title": ev.Title, "event": ev, "drop": d, "text": "", "images": []string{}})
+		return
+	}
+	evs, e := fetchEvents(a.db, "WHERE id=?", id)
 	if internal(w, e) {
 		return
 	}

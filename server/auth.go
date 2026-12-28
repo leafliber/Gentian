@@ -13,8 +13,6 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"math/big"
 	"net/http"
-	"net/mail"
-	"os"
 	"strings"
 )
 
@@ -130,7 +128,8 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if os.Getenv("SMTP_HOST") == "" {
+	smtp := a.smtp.Load()
+	if !smtp.Enabled {
 		fail(w, 503, "站点暂未启用邮件服务，请使用通行密钥")
 		return
 	}
@@ -139,8 +138,7 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(v.Email))
-	addr, e := mail.ParseAddress(email)
-	if e != nil || addr.Address != email || len(email) > 254 || strings.ContainsAny(email, "\r\n") {
+	if !validMailbox(email) {
 		fail(w, 400, "邮箱地址无效")
 		return
 	}
@@ -164,7 +162,7 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 	if internal(w, e) {
 		return
 	}
-	if sendMail(email, "Gentian 邮箱验证码", "你的验证码是 "+code+"，5 分钟内有效。若非本人操作，请忽略此邮件。") != nil {
+	if a.mail(r.Context(), *smtp, email, "Gentian 邮箱验证码", "你的验证码是 "+code+"，5 分钟内有效。若非本人操作，请忽略此邮件。") != nil {
 		a.db.Exec("DELETE FROM challenges WHERE id=?", id)
 		fail(w, 502, "验证码发送失败，请稍后再试")
 		return

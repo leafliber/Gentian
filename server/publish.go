@@ -137,6 +137,9 @@ func publish(t *sql.Tx, d Document, events []Event, state string, edited bool, t
 	}
 	matched := matchEvents(old, events)
 	used := map[string]bool{}
+	// Distinguish a previous result we kept from one the current run also
+	// extracted. Neither changes the row's updated timestamp in SQLite.
+	trace.Retained = []string{}
 	put := func(before, ev Event) error {
 		ev.Sequence, ev.Updated = 0, 0
 		result, err := t.Exec(`INSERT INTO events(id,doc,body,sequence,updated) VALUES(?,?,?,0,?)
@@ -176,6 +179,7 @@ func publish(t *sql.Tx, d Document, events []Event, state string, edited bool, t
 			}
 			used[ev.ID] = true
 			if state == "retry" && prior.Method == "ai" && !prior.Tentative && ev.Start == prior.Start && ev.End == prior.End {
+				trace.Retained = append(trace.Retained, prior.ID)
 				continue
 			}
 		} else {
@@ -202,10 +206,12 @@ func publish(t *sql.Tx, d Document, events []Event, state string, edited bool, t
 			ev.Tentative = true
 		case !edited || state == "retry":
 			// A partial response, config change or model outage is not a withdrawal.
+			trace.Retained = append(trace.Retained, o.ID)
 			continue
 		case o.ImageVerified || !strings.Contains(normalize(d.Title+d.Text), normalize(o.Evidence)):
 			ev.Tentative = true
 		default:
+			trace.Retained = append(trace.Retained, o.ID)
 			continue
 		}
 		if e = put(o, ev); e != nil {

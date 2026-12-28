@@ -151,9 +151,6 @@ async function reload() {
           <div v-for="(text, id) in states" class="metric" :key="id">
             <span>{{ text }}</span><b>{{ state.counts[id] || 0 }}</b>
           </div>
-          <div class="metric">
-            <span>SMTP 邮件</span><span>{{ state.smtp ? '已配置' : '未配置' }}</span>
-          </div>
         </section>
         <section class="panel padded">
           <h2>自动采集</h2>

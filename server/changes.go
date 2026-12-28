@@ -131,8 +131,8 @@ func (a *App) dispatchChanges(ctx context.Context, all []target) {
 		return
 	}
 	rows, e := a.db.Query(`SELECT uid,channel,destination,delivery,previous,current FROM change_outbox o
-        WHERE NOT EXISTS(SELECT 1 FROM deliveries WHERE id=o.delivery AND retry>?)
-        ORDER BY created LIMIT 200`, now())
+        WHERE (channel<>'email' OR ?) AND NOT EXISTS(SELECT 1 FROM deliveries WHERE id=o.delivery AND retry>?)
+        ORDER BY created LIMIT 200`, a.smtp.Load().Enabled, now())
 	if e != nil {
 		return
 	}

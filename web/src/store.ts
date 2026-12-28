@@ -9,8 +9,32 @@ import {
   type Item,
   type Rule,
   type Kind,
+  type CodeDrop,
 } from './api'
 
+import { hasCodeRule } from './codes'
+export const drops = ref<CodeDrop[]>([])
+export const pendingCodeSettings = ref('')
+const guestMarkKey = 'gentian.codeMarks'
+function readGuestMarks(): Record<string, boolean> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(guestMarkKey) || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+export const guestCodeMarks = ref(readGuestMarks())
+export function markGuestCode(id: string, done: boolean) {
+  if (done) guestCodeMarks.value[id] = true
+  else delete guestCodeMarks.value[id]
+  try {
+    localStorage.setItem(guestMarkKey, JSON.stringify(guestCodeMarks.value))
+    toast(done ? '已在此设备标记为已兑换' : '已撤销标记')
+  } catch {
+    toast('浏览器限制存储，标记仅本次浏览有效')
+  }
+}
 export const games = ref<Game[]>([])
 export const items = ref<Item[]>([])
 export const me = ref<User>()
@@ -18,7 +42,7 @@ export const alertText = ref('')
 export const pending = ref(false)
 export const busy = ref(false)
 export const error = ref('')
-export const modal = ref<'detail' | 'setup' | 'login' | 'calendar' | 'remove' | ''>('')
+export const modal = ref<'detail' | 'setup' | 'login' | 'calendar' | 'codes' | 'remove' | ''>('')
 export const tab = ref('manage')
 export const page = ref(location.pathname)
 export const selected = ref<string[]>([])
@@ -30,7 +54,11 @@ export function choicesFor<K extends string>(labels: Record<K, string>, all: str
   ]
 }
 export const kindChoices = choicesFor(labels, '全部类型')
-export const defaultRule = (): Rule => ({ types: [...kinds], before: 60, last: 1440 })
+export const defaultRule = (): Rule => ({
+  types: kinds.filter((k) => k !== 'code'),
+  before: 60,
+  last: 1440,
+})
 export const name = (id: string) => games.value.find((g) => g.id === id)?.name || id
 const abbreviations: Record<string, string> = { sr: '星穹铁道', roco: '洛克王国', endfield: '终末地' }
 export const shortName = (id: string) => abbreviations[id] ?? name(id)
@@ -50,12 +78,17 @@ export const gameChoices = computed(() => [
 export const match = (ev: Item) => {
   const p = me.value?.prefs
   if (!p) return false
+  if (ev.kind === 'code') return hasCodeRule(p.dropRules?.[ev.id] ?? p.games[ev.game]?.codes)
   for (const id of [ev.id, ...(ev.aliases ?? [])])
     if (p.overrides[id] !== undefined) return p.overrides[id]
   return p.games[ev.game]?.types.includes(ev.kind) ?? false
 }
 export const completed = (ev: Item) =>
-  [ev.id, ...(ev.aliases ?? [])].some((id) => !!me.value?.prefs.completed?.[id])
+  ev.kind === 'code'
+    ? !!drops.value
+        .find((d) => d.id === ev.id)
+        ?.codes.every((c) => c.revoked || me.value?.codeMarks?.[c.id])
+    : [ev.id, ...(ev.aliases ?? [])].some((id) => !!me.value?.prefs.completed?.[id])
 export const scope = ref<'all' | 'mine' | 'todo' | 'done'>('all')
 export function inScope(ev: Item) {
   if (!me.value?.id || scope.value === 'all') return true

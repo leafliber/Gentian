@@ -103,8 +103,8 @@ func TestHistoryAndJobRecovery(t *testing.T) {
 }
 
 func TestPausedDispatch(t *testing.T) {
-	a := testApp(t)
 	t.Setenv("SMTP_HOST", "")
+	a := testApp(t)
 	doc := Document{Game: "ys", ID: "ys-n1", Title: "限时活动", Text: "活动时间 " + time.Now().In(cn).Add(time.Minute*10).Format("2006/01/02 15:04") + " ~ " + time.Now().In(cn).Add(time.Hour*3).Format("2006/01/02 15:04")}
 	if e := a.ingest(games[0], []Document{doc}); e != nil {
 		t.Fatal(e)
@@ -122,7 +122,8 @@ func TestPausedDispatch(t *testing.T) {
 		}
 		a.dispatch(context.Background())
 		var n int
-		if e := a.db.QueryRow("SELECT count(*) FROM deliveries").Scan(&n); e != nil || paused && n != 0 || !paused && n != 2 {
+		// With SMTP disabled, only the browser channel may claim a delivery.
+		if e := a.db.QueryRow("SELECT count(*) FROM deliveries").Scan(&n); e != nil || paused && n != 0 || !paused && n != 1 {
 			t.Fatalf("paused=%t, delivery jobs=%d, %v", paused, n, e)
 		}
 	}

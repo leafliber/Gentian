@@ -31,6 +31,7 @@ import {
   period,
   dateOnly,
   type Game,
+  type CodeDrop,
   type Item,
   type Article,
   errMessage,
@@ -38,6 +39,7 @@ import {
 } from './api'
 import {
   games,
+  drops,
   gameChoices,
   kindChoices,
   me,
@@ -68,6 +70,8 @@ import {
   kinds,
 } from './store'
 import { setup } from './setup'
+import CodeCard from './CodeCard.vue'
+import { codeState, hasCodes } from './codes'
 import Mine from './Mine.vue'
 import Calendar from './Calendar.vue'
 import Agenda from './Agenda.vue'
@@ -127,8 +131,17 @@ const expired = (e: Item) => ['已结束', '已更新', '已开始', '已取消'
 const ending = (e: Item) =>
   relative(e) === '进行中' && e.end.length > 10 && Date.parse(e.end) < time.value + 48 * 3600000
 const count = (id: string) => items.value.filter((e) => e.game === id && relative(e) === '进行中').length
+const activeDrops = computed(() =>
+  drops.value.filter(
+    (d) => (!game.value || d.game === game.value) && codeState(d, time.value) === '已公布',
+  ),
+)
+const detailDrop = computed(
+  () => drops.value.find((d) => d.id === article.value?.event.drop) ?? article.value?.drop,
+)
 const schedule = computed(() => {
   const list = items.value.filter((e) => {
+    if (e.kind === 'code' && page.value === '/' && type.value !== 'code' && !finding.value) return false
     if (page.value === '/subscriptions') return match(e) && !e.tentative && !e.cancelled && !completed(e)
     if ((game.value && e.game !== game.value) || (type.value && e.kind !== type.value)) return false
     if (
@@ -176,7 +189,12 @@ function chooseGame(id: string) {
 }
 async function reload() {
   try {
-    const [g, e] = await Promise.all([api<Game[]>('games'), api<Item[]>('events')])
+    const [g, e, d] = await Promise.all([
+      api<Game[]>('games'),
+      api<Item[]>('events'),
+      api<CodeDrop[]>('code-drops').catch(() => drops.value),
+    ])
+    drops.value = d
     games.value = g
     items.value = e
     if (modal.value === 'detail' && article.value) {
@@ -217,6 +235,10 @@ function showLogin() {
   })
 }
 function remind(e: Item) {
+  if (e.kind === 'code') {
+    detail(e.id)
+    return
+  }
   if (!me.value?.id) {
     signIn('登录以设置提醒', () => {
       modal.value = ''
@@ -286,7 +308,20 @@ function back() {
   modal.value = ''
   reset()
 }
+// Recheck availability when returning from the admin tab or opening a mail
+// control, without replacing any subscription edits in progress.
+function refreshMailAvailability() {
+  const current = me.value
+  if (document.hidden || !current) return
+  void api<{ smtp: boolean }>('me')
+    .then(({ smtp }) => {
+      if (me.value === current) current.smtp = smtp
+    })
+    .catch(() => {}) // Keep the last known status on a transient outage.
+}
+watch(tab, refreshMailAvailability)
 watch(modal, async (v) => {
+  if (v === 'login' || v === 'setup') refreshMailAvailability()
   await nextTick()
   if (v && !dialog.value?.open) dialog.value?.showModal()
   if (!v) dialog.value?.close()
@@ -296,6 +331,7 @@ watch([filter, type, game, query], () => (visible.value = 8))
 let timer: number
 onMounted(async () => {
   document.addEventListener('keydown', shortcut)
+  document.addEventListener('visibilitychange', refreshMailAvailability)
   window.addEventListener('popstate', back)
   await Promise.all([reload(), loadMe().catch((e) => (error.value = errMessage(e)))])
   const id = new URLSearchParams(location.search).get('event')
@@ -308,6 +344,7 @@ onMounted(async () => {
 onUnmounted(() => {
   clearInterval(timer)
   document.removeEventListener('keydown', shortcut)
+  document.removeEventListener('visibilitychange', refreshMailAvailability)
   window.removeEventListener('popstate', back)
 })
 function accountTab(next: string) {
@@ -430,7 +467,10 @@ function closeSearch() {
         </section>
       </div>
     </template>
-    <Mine v-if="page === '/subscriptions'" />
+    <Mine v-if="page === '/subscriptions'" @open="detail" />
+    <template v-if="page === '/' && !finding && !type && !filter"
+      ><CodeCard v-for="d in activeDrops" :key="d.id" :drop="d" :now="time" compact @open="detail"
+    /></template>
     <template v-if="page === '/calendar'">
       <div class="bar calendar-head">
         <h1>日历</h1>
@@ -473,6 +513,7 @@ function closeSearch() {
       <section>
         <div class="bar feedbar" v-if="page === '/'">
           <h2>{{ finding ? '搜索结果' : '近期活动' }}</h2>
+          <button class="link code-link" @click="modal = 'codes'">兑换码<ChevronRight /></button>
           <div class="filters">
             <button v-for="(label, i) in filters" :class="{ chosen: filter === i }" @click="filter = i">
               {{ label }}
@@ -597,8 +638,22 @@ function closeSearch() {
       <button class="x" :disabled="busy" aria-label="关闭" @click="closeModal"><X /></button>
       <Login v-if="modal === 'login'" />
       <Setup v-else-if="modal === 'setup'" />
+      <template v-else-if="modal === 'codes'">
+        <h2>前瞻兑换码</h2>
+        <p class="hint">国服 · 最近 60 天的前瞻特别节目</p>
+        <button v-for="d in drops" :key="d.id" class="setting wide code-list" @click="detail(d.id)">
+          <img :src="logo(d.game)" alt="" class="icon" /><span
+            >{{ name(d.game) }} · {{ d.version }} 版本前瞻<small
+              >{{ codeState(d, time) }} · {{ d.codes.filter((c) => !c.revoked).length }} 条{{
+                d.end ? ' · ' + d.end.slice(0, 10) + ' 截止' : ''
+              }}</small
+            ></span
+          ><ChevronRight />
+        </button>
+        <p v-if="!drops.length">尚无可查看的前瞻场次。</p>
+      </template>
       <template v-else-if="modal === 'detail' && article">
-        <h2>日程详情</h2>
+        <h2>{{ article.event.id === article.event.drop ? '兑换码详情' : '日程详情' }}</h2>
         <img
           class="detail-cover"
           :src="article.event.cover || cover(article.event.game)"
@@ -610,7 +665,7 @@ function closeSearch() {
           {{ labels[article.event.kind] }}</span
         >
         <h2 class="detail-title">{{ article.event.title }}</h2>
-        <p>
+        <p v-if="article.event.start || article.event.end">
           <Clock3 /> {{ article.event.cancelled || article.event.tentative ? '原记录 · ' : ''
           }}{{ period(article.event) }} · {{ dateOnly(article.event) ? '公告日期' : '本地时间' }}
         </p>
@@ -627,6 +682,8 @@ function closeSearch() {
         <button
           class="completion-toggle"
           v-if="
+            article.event.kind !== 'code' &&
+            article.event.id !== article.event.drop &&
             me?.id &&
             (completed(article.event) ||
               (match(article.event) && !article.event.cancelled && !article.event.tentative))
@@ -637,8 +694,16 @@ function closeSearch() {
         >
           <Check />{{ completed(article.event) ? '已完成 · 撤销' : '标记完成并停止此项提醒' }}
         </button>
-        <p v-if="article.event.summary">{{ article.event.summary }}</p>
-        <blockquote>{{ article.event.evidence }}</blockquote>
+        <CodeCard v-if="detailDrop" :key="detailDrop.id" :drop="detailDrop" :now="time" />
+        <button
+          v-else-if="article.event.kind === 'live' && hasCodes(article.event.game)"
+          class="outline wide"
+          @click="setup([article.event.game], true)"
+        >
+          设置前瞻兑换码提醒
+        </button>
+        <p v-if="article.event.summary && article.event.kind !== 'code'">{{ article.event.summary }}</p>
+        <blockquote v-if="article.event.evidence">{{ article.event.evidence }}</blockquote>
         <details v-if="article.event.checks?.length" class="evidence">
           <summary>
             {{
@@ -655,15 +720,17 @@ function closeSearch() {
         </details>
         <small
           >国服公告 · 北京时间　{{
-            article.event.imageVerified
-              ? 'AI 海报复核'
-              : article.event.method === 'ai'
-                ? 'AI 提取'
-                : '规则提取'
+            article.event.method === 'official'
+              ? '官方来源'
+              : article.event.imageVerified
+                ? 'AI 海报复核'
+                : article.event.method === 'ai'
+                  ? 'AI 提取'
+                  : '规则提取'
           }}
           · {{ dateLabel(article.event.updated) }}</small
         >
-        <details>
+        <details v-if="article.text || article.images?.length">
           <summary>查看公告原文</summary>
           <p>{{ article.title }}</p>
           <p>{{ article.text }}</p>
@@ -686,7 +753,13 @@ function closeSearch() {
             {{ me?.prefs?.games[article.event.game] ? '编辑游戏订阅' : '订阅这款游戏' }}
           </button>
           <button
-            v-if="!article.event.tentative && !expired(article.event) && !completed(article.event)"
+            v-if="
+              article.event.kind !== 'code' &&
+              article.event.id !== article.event.drop &&
+              !article.event.tentative &&
+              !expired(article.event) &&
+              !completed(article.event)
+            "
             class="primary"
             @click="remind(article.event)"
           >

@@ -28,8 +28,8 @@
 
 - 数据目录的容器用户为 `10001:10001`，受管子目录权限 `0700`、普通文件 `0600`。使用宿主机绑定挂载时为容器用户预先准备可写目录。前端和程序由只读镜像提供。SQLite 的临时表位于内存，图片和密钥在目标目录内写临时文件再重命名。无需挂载 `/tmp`。
 - `db/` 必须整目录保留，包括可能出现的 `-journal` 文件。运行中只拷贝主文件可能遗漏已提交的修改。参见 [SQLite 的 WAL 文件说明](https://www.sqlite.org/wal.html#the_wal_file)。
-- `master-key` 用于保护模型密钥、可恢复的日历令牌和浏览器推送配置。`vapid` 保存推送密钥对。密钥随站点长期保留。数据库和匹配的密钥应从同一时间点恢复，备份按敏感数据保管。账号邮箱、公告正文等普通字段直接保存在库中。
-- 运行 `docker compose exec gentian /app/gentian admin-token` 可读取自动生成的管理令牌。显式设置 `ADMIN_TOKEN` 时优先使用环境变量。部署参数、外部令牌、SMTP 凭据和 `VAPID_CONTACT` 由部署环境或仓库根目录的本地 `.env` 提供。它们不在卷备份里，需要单独保管。
+- `master-key` 用于保护模型密钥、后台保存的完整 SMTP 配置、可恢复的日历令牌和浏览器推送配置。`vapid` 保存推送密钥对。密钥随站点长期保留。数据库和匹配的密钥应从同一时间点恢复，备份按敏感数据保管。账号邮箱、公告正文等普通字段直接保存在库中。
+- 运行 `docker compose exec gentian /app/gentian admin-token` 可读取自动生成的管理令牌。显式设置 `ADMIN_TOKEN` 时优先使用环境变量。部署参数、外部令牌、初始 SMTP 环境变量和 `VAPID_CONTACT` 不在开发卷备份里，需要单独保管。首次在后台保存邮件配置后，以数据库为准，原环境变量和部署文件不会被改写。
 - 图片优先级依次为自定义图、官方缓存、内置回退图。图标和背景分别生效。后台上传会转码，原始上传文件名和原片不落库。上传需要备份，官方图可以重建。官方图缺失时，下次启动会安排刷新，仍尊重暂停和现有的失败退避。管理页「恢复自动」只移除选中的自定义图。日常维护请使用管理页操作。
 - 内置图按游戏放在 `web/public/art/<游戏 ID>/`，站点标志、登录插画和推送脚本在 `web/public/`。前端构建结果 `web/dist/` 可重新生成，Docker 构建时复制到编译阶段的 `static/` 并嵌入 Go 程序。`web/node_modules/`、Go 工具链缓存和测试样本都不参与运行时恢复。
 
@@ -40,17 +40,20 @@
 | 内容 | 表 | 生命周期 |
 | --- | --- | --- |
 | AI 设置和使用量 | `config`、`usage` | 保存配置版本、加密的模型密钥和每日用量 |
+| 邮件服务 | `smtp_settings` | 后台保存的配置、版本及凭据整体加密。测试收件人不写入配置。启动时验证能否解密 |
 | 采集和图片同步 | `sources`、`paused_games`、`art_sync` | 保存开关、检查时间、版本信号和重试状态 |
 | 公告及历史 | `docs`、`doc_revisions`、`doc_history` | `docs` 记录当前正文和任务状态，`doc_revisions` 保存各版快照及原文，`doc_history` 保存处理日志与结构化结果 |
 | 解析中间状态 | `manual_jobs`、`poster_checks`、`poster_pages` | 记录手动重排、上游图片变更校验及分批识图进度 |
 | 日历和核对 | `events`、`schedule_reviews` | 保存解析日程和交叉核对依据。对外展示时应用核对与合并 |
+| 前瞻兑换码 | `code_sources`、`code_drops`、`code_history` | 保存各来源开关、检查进度、场次、官方证据和修订历史。按场次和原码值去重，空响应保留历史 |
+| 兑换标记与投递 | `code_marks`、`code_jobs`、`code_reads` | 个人标记随账号删除。新码任务与新码一起提交，投递成功或超过 1 小时清理。图文复核结果缓存约 7 天 |
 | 用户和订阅 | `accounts`、`passkeys`、`devices`、`paused_notifications` | 保存账号、订阅偏好、日历令牌、通行密钥的公开凭证和通知渠道 |
 | 鉴权临时状态 | `challenges`、`sessions`、`limits` | 邮箱和通行密钥挑战通常 5 分钟，会话 30 天，限流按各自时限。后台清理过期记录 |
 | 投递与变更通知 | `deliveries`、`change_outbox` | 投递记录保留约 15 天，变更通知完成、重试耗尽或超过 24 小时后清理 |
 
 公告图片在业务记录中保留来源 URL，识图时按需读取。游戏库的官方和自定义图片单独保存为文件。私人日历按请求生成 ICS。应用运行日志写到容器标准错误，可用 `docker compose logs gentian` 查看，长期公告处理记录在 `doc_history`。
 
-前台会话和挑战标识使用 HttpOnly Cookie `gt_session`、`gt_challenge`。Passkey 私钥由用户设备或其凭据管理器保管。推送订阅还依赖浏览器权限和 Service Worker。后台令牌仅保存在当前页面内存，页面刷新后需重新输入。浏览器可按图片指纹缓存游戏图片。
+游客兑换标记保存在当前浏览器的 `localStorage`，键名为 `gentian.codeMarks`。登录后使用账号标记，随 SQLite 一起备份。前台会话和挑战标识使用 HttpOnly Cookie `gt_session`、`gt_challenge`。Passkey 私钥由用户设备或其凭据管理器保管。推送订阅还依赖浏览器权限和 Service Worker。后台令牌仅保存在当前页面内存，页面刷新后需重新输入。浏览器可按图片指纹缓存游戏图片。
 
 ## 初始化和重启
 

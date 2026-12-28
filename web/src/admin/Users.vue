@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { Search, ChevronDown, ChevronUp, BellOff, Bell, Users, RotateCcw } from '@lucide/vue'
 import { choicesFor } from '../store'
 import { labels } from '../api'
+import { codeSummary } from '../codes'
 import { useResource, status, busy, change, stamp, gameName, type Page, type UserRow } from './manage'
 import Pager from './Pager.vue'
 const channels: Record<string, string> = {
@@ -138,10 +139,17 @@ const minutes = (m: number) =>
               <h3>游戏订阅</h3>
               <p v-if="!Object.keys(u.prefs.games || {}).length" class="hint">没有按游戏订阅</p>
               <p v-for="(rule, id) in u.prefs.games" :key="id">
-                <b>{{ gameName(String(id)) }}</b> · {{ rule.types.map((k) => labels[k]).join('、')
-                }}<small>开始提醒{{ minutes(rule.before) }} · 截止提醒{{ minutes(rule.last) }}</small>
+                <b>{{ gameName(String(id)) }}</b><template v-if="rule.types.length">
+                  · {{ rule.types.map((k) => labels[k]).join('、') }}</template
+                >
+                <small v-if="rule.codes">前瞻兑换码 · {{ codeSummary(rule.codes) }}</small>
+                <small v-if="rule.types.length"
+                  >开始提醒{{ minutes(rule.before) }} · 截止提醒{{ minutes(rule.last) }}</small
+                >
               </p>
-              <small
+              <small v-if="Object.keys(u.prefs.dropRules || {}).length"
+                >单场兑换码设置 {{ Object.keys(u.prefs.dropRules || {}).length }} 场</small
+              ><small
                 >单独开启
                 {{ Object.values(u.prefs.overrides || {}).filter(Boolean).length }} 项，单独关闭
                 {{ Object.values(u.prefs.overrides || {}).filter((v) => !v).length }} 项</small

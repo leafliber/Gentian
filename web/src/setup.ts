@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { hasCodeRule, hasCodes, emptyCodes } from './codes'
 import { api, type Rule } from './api'
 import {
   defaultRule,
@@ -30,6 +31,7 @@ export function setup(ids: string[] = [], editing = false) {
   edit.value = editing && me.value?.prefs?.games[ids[0]] ? ids[0] : ''
   const base = me.value?.prefs?.games[edit.value]
   rule.value = base ? JSON.parse(JSON.stringify(base)) : defaultRule()
+  rule.value.codes ??= emptyCodes()
   mail.value = !!me.value?.prefs?.email
   push.value = !!me.value?.push
   cal.value = !!me.value?.calendar
@@ -53,7 +55,11 @@ export function submit() {
   }
   run(async () => {
     const p = prefs()
-    for (const id of picks.value) p.games[id] = rule.value
+    for (const id of picks.value) {
+      const next = { ...rule.value }
+      if (!hasCodes(id) || !hasCodeRule(next.codes)) delete next.codes
+      p.games[id] = next
+    }
     p.email = mail.value
     await savePrefs(p)
     const failures: string[] = []

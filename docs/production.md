@@ -11,7 +11,7 @@
 从 [Releases](https://github.com/leafliber/Gentian/releases) 选取提供 Docker 归档的稳定版本。首次部署请保留完整 Git 历史和标签。下例使用首个提供预构建镜像的版本。
 
 ```sh
-git clone --branch v0.1.4 https://github.com/leafliber/Gentian.git gentian
+git clone --branch v0.1.5 https://github.com/leafliber/Gentian.git gentian
 cd gentian
 ```
 
@@ -26,7 +26,7 @@ restic version
 ```
 
 2. 检查 `.gentian/site.env` 和 `.gentian/ops.env`，将 `.gentian/password` 单独保存到密码管理器或离线介质。密码由初始化脚本随机生成。**丢失它将无法解密任何备份。** 配置目录使用 0700，文件使用 0600。重新执行 `setup` 不覆盖已有配置。
-3. 按下文处理反向代理和管理员来源地址。根据需要填写 SMTP 和 R2 信息。
+3. 按下文处理反向代理和管理员来源地址。根据需要填写 R2 信息。SMTP 可在部署后从后台配置。
 4. 启动、创建第一份加密快照并启用定时维护。安装定时器使用当前部署账号运行，脚本在写入系统服务时使用 sudo。
 
 ```sh
@@ -36,7 +36,7 @@ restic version
 ./scripts/gentian.py admin-token
 ```
 
-管理令牌仅在私有终端读取。通过 `/admin/settings` 配置并测试 Responses 模型。全新服务器使用独立的站点密钥和数据库。如需重建已有服务，先按「整机恢复」恢复快照，跳过空站部署。配置 LLM 后可执行 `./scripts/gentian.py backup` 立即备份，不必等待下一次定时任务。
+管理令牌仅在私有终端读取。通过 `/admin/settings` 配置并测试 Responses 模型。通过 `/admin/mail` 试发邮件并保存 SMTP 设置，立即生效。首次保存后以数据库为准，停用不会重新启用环境变量中的账号。全新服务器使用独立的站点密钥和数据库。如需重建已有服务，先按「整机恢复」恢复快照，跳过空站部署。配置 LLM 或邮件服务后可执行 `./scripts/gentian.py backup` 立即备份，不必等待下一次定时任务。
 
 ## 镜像分发与资源限制
 

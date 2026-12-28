@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { codeSummary, hasCodeRule, hasCodes } from './codes'
+import CodeOptions from './CodeOptions.vue'
 import SelectMenu from './SelectMenu.vue'
 import { computed } from 'vue'
 import { Check, ArrowLeft, ArrowRight, Monitor, Mail, CalendarPlus } from '@lucide/vue'
@@ -9,6 +11,10 @@ const off = { value: 0, label: '不提醒' }
 const hour = { value: 60, label: '1 小时' }
 const starts = [off, { value: 15, label: '15 分钟' }, hour]
 const ends = [off, hour, { value: 1440, label: '1 天' }]
+const canSave = computed(
+  () => rule.value.types.length > 0 || (hasCodeRule(rule.value.codes) && picks.value.every(hasCodes)),
+)
+const eligible = computed(() => picks.value.filter(hasCodes))
 const existing = computed(() => picks.value.filter((id) => me.value?.prefs?.games[id]).map(name))
 </script>
 <template>
@@ -32,25 +38,40 @@ const existing = computed(() => picks.value.filter((id) => me.value?.prefs?.game
     <h3>想关注哪些内容？</h3>
     <p>{{ picks.map(name).join('、') }}</p>
     <div class="choices">
-      <label v-for="k in kinds" class="pick" :class="{ checked: rule.types.includes(k) }"
+      <label
+        v-for="k in kinds.filter((k) => k !== 'code')"
+        class="pick"
+        :class="{ checked: rule.types.includes(k) }"
         ><input type="checkbox" v-model="rule.types" :value="k" />{{ labels[k] }}</label
       >
     </div>
-    <h3>何时提醒</h3>
-    <div class="fields two">
-      <div class="reminder-field">
-        开始前<SelectMenu label="开始前" v-model="rule.before" :options="starts" />
+    <template v-if="rule.types.length">
+      <h3>何时提醒</h3>
+      <div class="fields two">
+        <div class="reminder-field">
+          开始前<SelectMenu label="开始前" v-model="rule.before" :options="starts" />
+        </div>
+        <div class="reminder-field">
+          结束前<SelectMenu label="结束前" v-model="rule.last" :options="ends" />
+        </div>
       </div>
-      <div class="reminder-field">
-        结束前<SelectMenu label="结束前" v-model="rule.last" :options="ends" />
-      </div>
-    </div>
-    <p class="hint">只有官方时间明确时才会安排提醒。</p>
+      <p class="hint">只有官方时间明确时才会安排提醒。</p></template
+    >
+    <template v-if="eligible.length && rule.codes">
+      <CodeOptions v-model="rule.codes" />
+      <small>适用于 {{ eligible.map(name).join('、') }}，可单独订阅兑换码。</small>
+      <p class="hint" v-if="eligible.length !== picks.length && !rule.types.length">
+        所选游戏中有尚未支持兑换码的游戏，请至少选择一种日程。
+      </p>
+    </template>
   </div>
   <div v-else>
     <p v-if="resumed" class="success">已登录，已保留你的选择</p>
     <h3>{{ picks.map(name).join('、') }}</h3>
-    <p>{{ rule.types.map((t) => labels[t]).join('、') }}</p>
+    <p v-if="rule.types.length">{{ rule.types.map((t) => labels[t]).join('、') }}</p>
+    <p v-if="hasCodeRule(rule.codes) && eligible.length">
+      前瞻兑换码 · {{ codeSummary(rule.codes) }}（{{ eligible.map(name).join('、') }}）
+    </p>
     <p v-if="existing.length && !edit" class="hint">保存将更新 {{ existing.join('、') }} 的订阅规则。</p>
     <label class="setting"
       ><Monitor /><span>浏览器通知<small>当前设备</small></span
@@ -77,7 +98,7 @@ const existing = computed(() => picks.value.filter((id) => me.value?.prefs?.game
     <button
       v-if="step < 3"
       class="primary"
-      :disabled="!picks.length || !rule.types.length"
+      :disabled="!picks.length || (step === 2 && !canSave)"
       @click="step++"
     >
       下一步<ArrowRight />

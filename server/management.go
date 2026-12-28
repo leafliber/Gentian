@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -145,6 +146,18 @@ func (a *App) adminDocument(w http.ResponseWriter, r *http.Request) {
 	if internal(w, e) {
 		return
 	}
+	var codeDrops []codeDrop
+	if supportsCodes(d.Game) && slices.ContainsFunc(events, func(ev Event) bool { return ev.Kind == "live" }) {
+		candidates, err := loadDrops(tx, "WHERE game=?", d.Game)
+		if internal(w, err) {
+			return
+		}
+		for _, dr := range candidates {
+			if slices.ContainsFunc(events, dr.matches) {
+				codeDrops = append(codeDrops, dr)
+			}
+		}
+	}
 	effective := map[string]Event{}
 	for _, ev := range events {
 		for _, shown := range published {
@@ -177,7 +190,7 @@ func (a *App) adminDocument(w http.ResponseWriter, r *http.Request) {
 	if internal(w, rows.Err()) || internal(w, tx.Commit()) {
 		return
 	}
-	respond(w, map[string]any{"info": info[0], "text": d.Text, "original": original, "originalTitle": originalTitle, "cover": d.Cover, "images": d.Images, "reference": d.Reference, "events": events, "effective": effective, "logs": logs, "page": p.page, "size": p.size, "total": total})
+	respond(w, map[string]any{"info": info[0], "codeDrops": codeDrops, "text": d.Text, "original": original, "originalTitle": originalTitle, "cover": d.Cover, "images": d.Images, "reference": d.Reference, "events": events, "effective": effective, "logs": logs, "page": p.page, "size": p.size, "total": total})
 }
 
 func (a *App) reparse(w http.ResponseWriter, r *http.Request) {

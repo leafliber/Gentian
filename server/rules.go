@@ -17,6 +17,7 @@ type Check struct {
 	Evidence string `json:"evidence"`
 }
 type Event struct {
+	Drop          string   `json:"drop,omitempty"`
 	ReviewNote    string   `json:"reviewNote,omitempty"`
 	Aliases       []string `json:"aliases,omitempty"`
 	Checks        []Check  `json:"checks,omitempty"`

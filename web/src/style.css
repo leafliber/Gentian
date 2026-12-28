@@ -606,7 +606,22 @@ small .dot {
 .zzz {
   background: #f4a036;
 }
+.code-list {
+  gap: 12px;
+  text-align: left;
+}
+.code-list span {
+  flex: 1;
+  min-width: 0;
+}
+.code-list > svg {
+  flex-shrink: 0;
+}
+.code-link {
+  white-space: nowrap;
+}
 .feedbar {
+  flex-wrap: wrap;
   margin: 0 0 15px;
 }
 .feedbar h2 {

@@ -1,5 +1,14 @@
 import { computed, ref, shallowRef, watch, onUnmounted } from 'vue'
-import { api, errMessage, type Game, type Item, type Prefs, type ArtSlot, type Artwork } from '../api'
+import {
+  api,
+  errMessage,
+  type Game,
+  type Item,
+  type Prefs,
+  type CodeDrop,
+  type ArtSlot,
+  type Artwork,
+} from '../api'
 import { games } from '../store'
 
 export interface Config {
@@ -17,6 +26,15 @@ export interface Config {
 }
 
 export interface Source extends Game {
+  codes?: {
+    enabled: boolean
+    busy: boolean
+    checked: number
+    success: number
+    next: number
+    failures: number
+    note: string
+  }
   art: Artwork & {
     provider: string
     release: string
@@ -42,7 +60,7 @@ export const states: Record<string, string> = {
   processing: '解析中',
   queued: '待解析',
   retry: '退避重试',
-  skipped: '无明确日程',
+  skipped: '本轮无结果',
 }
 export const priorities = ['', '普通', '复杂', '图文', '纯图片']
 export interface Summary {
@@ -119,6 +137,7 @@ export interface HistoryItem {
     }[]
     model: string
     duration: number
+    retained?: string[]
     results: Item[] | null
     reads:
       | null
@@ -156,6 +175,7 @@ export interface DocumentData extends Pagination {
   reference: string
   events: Item[]
   effective: Record<string, Item>
+  codeDrops?: CodeDrop[]
   logs: HistoryItem[]
 }
 
@@ -273,9 +293,12 @@ export function refreshArtwork(id: string) {
     }
   }, '已检查最新官方图片，自定义图片保持不变')
 }
+export function adminRequest<T>(endpoint: string, method: string, body?: unknown) {
+  return api<T>('admin/' + endpoint, method, body, token)
+}
 export function change(endpoint: string, message: string, body: unknown = {}, method = 'POST') {
   return run(async () => {
-    await api('admin/' + endpoint, method, body, token)
+    await adminRequest(endpoint, method, body)
     await refresh()
   }, message)
 }
@@ -290,7 +313,7 @@ export function useResource<T>(endpoint: () => string) {
     const id = ++version
     if (clear) data.value = undefined
     try {
-      const result = await api<T>('admin/' + url.value, 'GET', undefined, token)
+      const result = await adminRequest<T>(url.value, 'GET')
       if (id === version) {
         data.value = result
         failure.value = ''
@@ -304,5 +327,11 @@ export function useResource<T>(endpoint: () => string) {
   onUnmounted(() => {
     version++
   })
-  return { data, failure, load }
+  function replace(result: T) {
+    // A refresh already in flight must not overwrite a successful write.
+    version++
+    data.value = result
+    failure.value = ''
+  }
+  return { data, failure, load, replace }
 }

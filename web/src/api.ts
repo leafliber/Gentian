@@ -22,6 +22,7 @@ export const labels = {
   banner: '限时卡池',
   version: '版本更新',
   live: '前瞻直播',
+  code: '兑换码',
 }
 export type Kind = keyof typeof labels
 export type ArtSlot = 'icon' | 'cover'
@@ -41,6 +42,7 @@ export interface Game {
   region: string
 }
 export interface Item {
+  drop?: string
   id: string
   game: string
   kind: Kind
@@ -61,12 +63,14 @@ export interface Item {
   doc: string
 }
 export interface Rule {
+  codes?: CodeRule
   types: Kind[]
   before: number
   last: number
 }
 export type CalendarMode = 'full' | 'both' | 'start' | 'end'
 export interface Prefs {
+  dropRules?: Record<string, CodeRule>
   calendarMode?: CalendarMode
   calendarAlarms?: boolean
   completed?: Record<string, boolean>
@@ -76,6 +80,7 @@ export interface Prefs {
   email: boolean
 }
 export interface User {
+  codeMarks?: Record<string, boolean>
   id: string
   email: string
   keys: { id: string; created: number }[]
@@ -87,7 +92,46 @@ export interface User {
   prefs: Prefs
   revision: number
 }
+export interface CodeRule {
+  mode: 'off' | 'first' | 'each'
+  deadline: boolean
+  calendar: boolean
+}
+export interface GiftCode {
+  id: string
+  value: string
+  reward?: string
+  released?: number
+  found: number
+  revoked?: boolean
+}
+export interface CodeDrop {
+  id: string
+  game: string
+  version: string
+  start?: string
+  end?: string
+  anchor: number
+  checked?: number
+  updated: number
+  conflict?: boolean
+  revision: number
+  codes: GiftCode[]
+  sources: {
+    key: string
+    label: string
+    url?: string
+    at: number
+    start?: string
+    end?: string
+    method?: string
+    evidence?: string
+    values?: string[]
+    withdrawn?: boolean
+  }[]
+}
 export interface Article {
+  drop?: CodeDrop
   event: Item
   title: string
   text: string
