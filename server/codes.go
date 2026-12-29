@@ -97,8 +97,26 @@ func loadDrops(q queryer, clause string, args ...any) ([]codeDrop, error) {
 	}
 	return result, rows.Err()
 }
+
+// Never count a future release in user-facing lists, even if the clock moves
+// backwards after ingestion. Keep revoked entries for withdrawal notices.
+func (d codeDrop) publicAt(at int64) codeDrop {
+	if !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return c.Released > at }) {
+		return d
+	}
+	d.Codes = slices.DeleteFunc(slices.Clone(d.Codes), func(c giftCode) bool { return c.Released > at })
+	d.Sources = slices.Clone(d.Sources)
+	for i := range d.Sources {
+		d.Sources[i].Values = nil
+	}
+	return d
+}
 func recentDrops(q queryer, at int64) ([]codeDrop, error) {
-	return loadDrops(q, "WHERE anchor>=? OR json_extract(body,'$.end')>=?", at-60*daySeconds, time.Unix(at, 0).In(cn).Format(time.DateOnly))
+	list, err := loadDrops(q, "WHERE anchor>=? OR json_extract(body,'$.end')>=?", at-60*daySeconds, time.Unix(at, 0).In(cn).Format(time.DateOnly))
+	for i, d := range list {
+		list[i] = d.publicAt(at)
+	}
+	return list, err
 }
 func (o codeObservation) anchor() int64 {
 	if t, e := time.Parse(time.RFC3339, o.Start); e == nil {

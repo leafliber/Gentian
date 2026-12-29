@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
-import { localDay, dayOf } from './api'
-import { games, items, shortName } from './store'
-const props = defineProps<{ selected: string; markers?: { day: string; game: string }[] }>()
+import { localDay, type Game } from './api'
+import { shortName } from './store'
+const props = defineProps<{ selected: string; pool: Game[]; markers: { day: string; game: string }[] }>()
 const emit = defineEmits<{ change: [day: string] }>()
 const today = localDay(new Date())
 const date = ref(new Date(props.selected + 'T12:00'))
@@ -15,12 +15,7 @@ watch(
 )
 const dots = computed(() => {
   const result = new Map<string, Set<string>>()
-  const markers =
-    props.markers ??
-    items.value
-      .filter((e) => !e.cancelled)
-      .flatMap((e) => [dayOf(e.start), dayOf(e.end)].map((day) => ({ day, game: e.game })))
-  for (const { day, game } of markers) {
+  for (const { day, game } of props.markers) {
     if (!day) continue
     if (!result.has(day)) result.set(day, new Set())
     result.get(day)!.add(game)
@@ -70,7 +65,7 @@ function select(day: string) {
       </button>
     </div>
     <div class="legend">
-      <span v-for="g in games" :key="g.id" :title="g.name"
+      <span v-for="g in pool" :key="g.id" :title="g.name"
         ><i class="dot" :class="g.id"></i>{{ shortName(g.id) }}</span
       >
     </div>

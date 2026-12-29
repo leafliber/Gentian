@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,12 +17,14 @@ import (
 )
 
 type Rule struct {
-	Codes  *codeRule `json:"codes,omitempty"`
-	Types  []string  `json:"types"`
-	Before int       `json:"before"`
-	Last   int       `json:"last"`
+	Tasks  map[string]string `json:"tasks,omitempty"`
+	Codes  *codeRule         `json:"codes,omitempty"`
+	Types  []string          `json:"types"`
+	Before int               `json:"before"`
+	Last   int               `json:"last"`
 }
 type Prefs struct {
+	Routine        routineSettings     `json:"routine"`
 	DropRules      map[string]codeRule `json:"dropRules,omitempty"`
 	redeemed       map[string]bool
 	Games          map[string]Rule `json:"games"`
@@ -64,7 +67,7 @@ func (p Prefs) valid() bool {
 	if !slices.Contains([]string{"", "full", "both", "start", "end"}, p.CalendarMode) || len(p.Completed) > 1000 || len(p.Overrides) > 500 || len(p.Games) > len(games) {
 		return false
 	}
-	if len(p.DropRules) > 300 {
+	if !p.Routine.valid() || len(p.DropRules) > 300 {
 		return false
 	}
 	for id, r := range p.DropRules {
@@ -77,7 +80,7 @@ func (p Prefs) valid() bool {
 		if g.Codes != nil && (!supportsCodes(id) || !g.Codes.valid()) {
 			return false
 		}
-		if findGame(id).ID == "" || (len(g.Types) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
+		if !validTasks(g.Tasks) || findGame(id).ID == "" || (len(g.Types) == 0 && len(g.Tasks) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
 			return false
 		}
 		for _, k := range g.Types {
@@ -90,8 +93,11 @@ func (p Prefs) valid() bool {
 }
 func (a *App) subscriptionRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/v1/me/subscriptions", a.savePrefs)
+	m.HandleFunc("GET /api/v1/me/changes", a.listChanges)
+	m.HandleFunc("PUT /api/v1/me/changes", a.markChanges)
 	m.HandleFunc("POST /api/v1/me/push", a.push)
 	m.HandleFunc("DELETE /api/v1/me/push", a.unpush)
+	m.HandleFunc("PUT /api/v1/me/calendars", a.calendar)
 	m.HandleFunc("POST /api/v1/me/calendars", a.calendar)
 	m.HandleFunc("DELETE /api/v1/me/calendars", a.calendar)
 	m.HandleFunc("GET /cal/{id}", a.ics)
@@ -121,12 +127,11 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		res["revision"] = revision
 		res["prefs"] = json.RawMessage(raw)
 		if calendar != "" {
-			_, encrypted, _ := strings.Cut(calendar, ".")
-			rawToken, err := a.unseal(encrypted)
+			address, err := a.calendarAddress(calendar)
 			if internal(w, err) {
 				return
 			}
-			res["calendar"] = a.origin + "/cal/" + rawToken + ".ics"
+			res["calendar"] = address
 		}
 		keys := []map[string]any{}
 		rows, e := a.db.Query("SELECT id,created FROM passkeys WHERE uid=? ORDER BY created", id)
@@ -150,13 +155,14 @@ func (a *App) savePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Prefs    Prefs
-		Revision int
+		Prefs          Prefs
+		Revision       int
+		EnsureCalendar bool
 	}
 	if !read(w, r, &req) {
 		return
 	}
-	if !req.Prefs.valid() {
+	if !req.Prefs.valid() || !a.availableTasks(uid, req.Prefs) {
 		fail(w, 400, "请检查订阅参数，单项提醒最多 500 条，完成标记最多 1000 条")
 		return
 	}
@@ -177,15 +183,28 @@ func (a *App) savePrefs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, e := a.db.Exec("UPDATE accounts SET prefs=?,rev=rev+1 WHERE id=? AND rev=? AND (?=0 OR email IS NOT NULL)", pack(req.Prefs), uid, req.Revision, req.Prefs.Email)
+	// Create the feed and save preferences in the same revision check. An
+	// existing feed, including one created by another tab, must keep its URL.
+	var candidate any
+	if req.EnsureCalendar {
+		candidate = a.newCalendar()
+	}
+	var calendar string
+	var revision int
+	e := a.db.QueryRow(`UPDATE accounts SET prefs=?,rev=rev+1,calendar=coalesce(calendar,?)
+		WHERE id=? AND rev=? AND (?=0 OR email IS NOT NULL)
+		RETURNING rev,coalesce(calendar,'')`, pack(req.Prefs), candidate, uid, req.Revision, req.Prefs.Email).Scan(&revision, &calendar)
+	if e == sql.ErrNoRows {
+		fail(w, 409, "账号设置已更改，请核对后重新保存")
+		return
+	}
 	if internal(w, e) {
 		return
 	}
-	if n, _ := result.RowsAffected(); n != 1 {
-		fail(w, 409, "请确认邮箱已绑定，刷新以同步最新设置")
-		return
+	address, err := a.calendarAddress(calendar)
+	if !internal(w, err) {
+		respond(w, map[string]any{"revision": revision, "calendar": address})
 	}
-	respond(w, true)
 }
 func (a *App) push(w http.ResponseWriter, r *http.Request) {
 	uid := a.require(w, r)
@@ -227,19 +246,39 @@ func (a *App) unpush(w http.ResponseWriter, r *http.Request) {
 		respond(w, true)
 	}
 }
+func (a *App) newCalendar() string {
+	raw := token()
+	return digest(raw) + "." + a.seal(raw)
+}
+func (a *App) calendarAddress(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	_, encrypted, _ := strings.Cut(value, ".")
+	raw, err := a.unseal(encrypted)
+	if err != nil {
+		return "", err
+	}
+	return a.origin + "/cal/" + raw + ".ics", nil
+}
 func (a *App) calendar(w http.ResponseWriter, r *http.Request) {
 	id := a.require(w, r)
 	if id == "" {
 		return
 	}
 	var value any
-	if r.Method == "POST" {
-		raw := token()
-		value = digest(raw) + "." + a.seal(raw)
+	if r.Method != "DELETE" {
+		value = a.newCalendar()
 	}
-	_, e := a.db.Exec("UPDATE accounts SET calendar=? WHERE id=?", value, id)
-	if !internal(w, e) {
-		respond(w, true)
+	var calendar string
+	err := a.db.QueryRow(`UPDATE accounts SET calendar=CASE WHEN ? THEN coalesce(calendar,?) ELSE ? END
+		WHERE id=? RETURNING coalesce(calendar,'')`, r.Method == "PUT", value, value, id).Scan(&calendar)
+	if internal(w, err) {
+		return
+	}
+	address, err := a.calendarAddress(calendar)
+	if !internal(w, err) {
+		respond(w, map[string]string{"calendar": address})
 	}
 }
 func esc(s string) string {
@@ -270,6 +309,7 @@ func calendarBody(events []Event, p Prefs, origin string) string {
 		start, se := time.Parse(time.RFC3339, ev.Start)
 		end, ee := time.Parse(time.RFC3339, ev.End)
 		full := p.CalendarMode == "" || p.CalendarMode == "full"
+		label := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
 		// Date-only evidence is represented as a transparent all-day event,
 		// never midnight in a guessed time zone. DTEND is exclusive for VALUE=DATE.
 		day := func(uid, suffix, raw, last string) {
@@ -288,7 +328,7 @@ func calendarBody(events []Event, p Prefs, origin string) string {
 			line(&b, "DTSTART;VALUE=DATE:"+from.Format("20060102"))
 			line(&b, "DTEND;VALUE=DATE:"+until.AddDate(0, 0, 1).Format("20060102"))
 			line(&b, "TRANSP:TRANSPARENT")
-			line(&b, "SUMMARY:"+esc(findGame(ev.Game).Name+" · "+ev.Title+suffix))
+			line(&b, "SUMMARY:"+esc(label+suffix))
 			line(&b, "DESCRIPTION:"+esc(ev.Summary))
 			line(&b, "URL:"+origin+"/?event="+ev.ID)
 			if ev.Cancelled {
@@ -311,7 +351,7 @@ func calendarBody(events []Event, p Prefs, origin string) string {
 			day(ev.ID+"-end", " · 截止", ev.End, "")
 		}
 		emit := func(uid, suffix string, from, to time.Time, before, last int) {
-			title := findGame(ev.Game).Name + " · " + ev.Title + suffix
+			title := label + suffix
 			line(&b, "BEGIN:VEVENT")
 			line(&b, "UID:"+uid+"@gentian")
 			line(&b, "DTSTAMP:"+utc(time.Unix(ev.Updated, 0)))
@@ -390,6 +430,13 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 		prefs.redeemed[d.ID] = !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return !c.Revoked && !marks[c.ID] })
 	}
 	body := calendarBody(events, prefs, a.origin)
+	if prefs.Routine.Calendar {
+		entries, err := a.taskCalendar(uid, prefs, time.Now())
+		if internal(w, err) {
+			return
+		}
+		body = strings.TrimSuffix(body, "END:VCALENDAR\r\n") + entries + "END:VCALENDAR\r\n"
+	}
 	hash := sha256.Sum256([]byte(body))
 	tag := "\"" + hex.EncodeToString(hash[:]) + "\""
 	w.Header().Set("ETag", tag)

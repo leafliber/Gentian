@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cycleReset } from '../tasks'
 import { logo } from '../store'
 import { computed, ref, onUnmounted, watch } from 'vue'
 import { ArrowLeft, RefreshCw, FileText, ScanText, History, ExternalLink } from '@lucide/vue'
@@ -168,6 +169,13 @@ function historyPage(p: number) {
               {{ data.info.note || '等待首次处理'
               }}<small v-if="data.info.retry">下次重试 {{ stamp(data.info.retry, true) }}</small>
             </div>
+            <details v-if="data.cycles" class="result-note">
+              <summary>周期任务 · {{ data.cycles.rules.length }} 条规则</summary>
+              <small>{{ data.cycles.method }} · {{ stamp(data.cycles.checked, true) }}</small>
+              <p v-for="c of data.cycles.rules" :key="c.id + c.from">
+                {{ c.title }} · {{ cycleReset(c) }}<small>{{ c.evidence }}</small>
+              </p>
+            </details>
             <div class="result-tabs" role="group" aria-label="查看解析结果">
               <button @click="tab = 'published'" :aria-pressed="tab === 'published'">
                 收录日程 · {{ data.events.length }}

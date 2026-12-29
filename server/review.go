@@ -70,23 +70,7 @@ func reviewedSchedules(q queryer) ([]Event, error) {
 			hidden[id] = true
 			continue
 		}
-		if result.Permanent {
-			candidate.Checks = append(candidate.Checks, Check{candidate.Doc, candidate.Title, "海报展示期，未作为剧情截止日", candidate.Evidence})
-			candidate.End = ""
-			candidate.Evidence = result.Check.Evidence
-		}
-		candidate.Tentative = false
-		candidate.ImageVerified = result.Check.Doc == candidate.Doc
-		if result.Title != "" {
-			candidate.Title = result.Title
-		}
-		if result.Start != "" {
-			candidate.Start = result.Start
-		}
-		if result.End != "" {
-			candidate.End = result.End
-		}
-		candidate.Checks = append(candidate.Checks, result.Check)
+		applyConfirmation(candidate, result)
 		candidate.Updated = max(candidate.Updated, checked)
 	}
 	if err = rows.Err(); err != nil {
@@ -95,6 +79,26 @@ func reviewedSchedules(q queryer) ([]Event, error) {
 	list = slices.DeleteFunc(list, func(e Event) bool { return hidden[e.ID] })
 	sortSchedules(list)
 	return list, nil
+}
+
+func applyConfirmation(candidate *Event, result review) {
+	if result.Permanent {
+		candidate.Checks = append(candidate.Checks, Check{candidate.Doc, candidate.Title, "海报展示期，未作为剧情截止日", candidate.Evidence})
+		candidate.End = ""
+		candidate.Evidence = result.Check.Evidence
+	}
+	candidate.Tentative = false
+	candidate.ImageVerified = result.Check.Doc == candidate.Doc
+	if result.Title != "" {
+		candidate.Title = result.Title
+	}
+	if result.Start != "" {
+		candidate.Start = result.Start
+	}
+	if result.End != "" {
+		candidate.End = result.End
+	}
+	candidate.Checks = append(candidate.Checks, result.Check)
 }
 
 func (a *App) bulletins(game string) (map[string]bulletin, error) {
@@ -297,11 +301,40 @@ func (a *App) saveReview(c Config, t reviewTask, result review, docs map[string]
 		ref = docs[result.Check.Doc]
 	}
 	// Hash and sequence predicates also protect a request racing a reparse.
-	_, err := a.db.Exec(`INSERT OR REPLACE INTO schedule_reviews(event,sequence,source_hash,reference,reference_hash,cache_key,checked,result)
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var previous string
+	err = tx.QueryRow("SELECT result FROM schedule_reviews WHERE event=? AND sequence=?", t.ev.ID, t.ev.Sequence).Scan(&previous)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	saved, err := tx.Exec(`INSERT OR REPLACE INTO schedule_reviews(event,sequence,source_hash,reference,reference_hash,cache_key,checked,result)
  SELECT e.id,e.sequence,s.hash,b.id,b.hash,?,unixepoch(),? FROM events e JOIN docs s ON s.id=e.doc JOIN docs b ON b.id=?
  WHERE e.id=? AND e.sequence=? AND s.hash=? AND b.hash=? AND s.game=b.game AND COALESCE((SELECT rev FROM config WHERE id=1),0)=?
  AND s.state IN ('rules','ai','skipped') AND b.state IN ('rules','ai','skipped')`, t.key, pack(result), ref.ID, t.ev.ID, t.ev.Sequence, t.src.hash, ref.hash, c.Revision)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := saved.RowsAffected()
+	if err != nil {
+		return err
+	}
+	// A merge into an already announced item is not a second confirmation.
+	if n > 0 && t.ev.Tentative && result.Check.Doc != "" && result.Target == "" {
+		before, after := t.ev, t.ev
+		var prior review
+		if previous != "" && json.Unmarshal([]byte(previous), &prior) == nil && prior.Check.Doc != "" && prior.Target == "" {
+			applyConfirmation(&before, prior)
+		}
+		applyConfirmation(&after, result)
+		if err = recordSubscriptionChange(tx, before, after); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (a *App) reviewGame(ctx context.Context, c Config, game string, all []Event) error {

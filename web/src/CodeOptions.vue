@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Gift } from '@lucide/vue'
 import type { CodeRule } from './api'
+defineProps<{ compact?: boolean }>()
 const rule = defineModel<CodeRule>({ required: true })
 const modes = [
   { id: 'off', label: '关闭' },
@@ -10,7 +11,7 @@ const modes = [
 </script>
 <template>
   <section class="code-options">
-    <h3><Gift />前瞻兑换码</h3>
+    <h3 v-if="!compact"><Gift />前瞻兑换码</h3>
     <div class="code-modes" role="group" aria-label="新码提醒">
       <button
         v-for="option in modes"

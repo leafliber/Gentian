@@ -30,7 +30,10 @@ func (p Prefs) codePrefs(game, drop string) codeRule {
 	return codeRule{Mode: "off"}
 }
 func (a *App) codeMarks(uid string) (map[string]bool, error) {
-	rows, e := a.db.Query("SELECT code FROM code_marks WHERE uid=?", uid)
+	return readCodeMarks(a.db, uid)
+}
+func readCodeMarks(q queryer, uid string) (map[string]bool, error) {
+	rows, e := q.Query("SELECT code FROM code_marks WHERE uid=?", uid)
 	if e != nil {
 		return nil, e
 	}

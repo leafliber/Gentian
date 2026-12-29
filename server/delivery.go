@@ -61,6 +61,10 @@ func (a *App) deliverLoop(ctx context.Context) {
 		a.db.Exec("DELETE FROM limits WHERE expires<=?", now())
 		a.db.Exec("DELETE FROM sessions WHERE expires<=?", now())
 		a.db.Exec("DELETE FROM deliveries WHERE ts<?", now()-86400*15)
+		a.db.Exec("DELETE FROM subscription_changes WHERE at<?", now()-changeLifetime)
+		a.db.Exec("DELETE FROM recent_changes WHERE at<?", now()-86400)
+		a.db.Exec("DELETE FROM task_progress WHERE ends<?", now()-86400*90)
+		a.pruneAssistants()
 		a.dispatch(ctx)
 		select {
 		case <-ctx.Done():
@@ -104,6 +108,7 @@ func (a *App) dispatch(ctx context.Context) {
 	}
 	a.dispatchChanges(ctx, all)
 	a.dispatchCodes(ctx, all, now())
+	a.dispatchTasks(ctx, all, time.Now())
 	events, e := a.allEvents()
 	if e != nil {
 		return
@@ -154,7 +159,7 @@ func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 		}
 	}
 	key := deliveryKey(ev.ID)
-	title := findGame(ev.Game).Name + " · " + ev.Title
+	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
 	body := d.at.In(cn).Format("01 月 02 日 15:04") + " " + d.label + "（北京时间）"
 	a.deliver(ctx, t, ev, key, "游戏日程提醒", title, body)
 }
@@ -172,6 +177,9 @@ func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, tit
 		return
 	}
 	url := a.origin + "/?event=" + ev.ID
+	if ev.Kind == "task" {
+		url = a.origin + "/subscriptions/tasks"
+	}
 	if t.id == "email" {
 		var email string
 		if a.db.QueryRow("SELECT email FROM accounts WHERE id=?", t.uid).Scan(&email) != nil || email != t.data {

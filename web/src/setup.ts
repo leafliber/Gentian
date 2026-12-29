@@ -1,87 +1,110 @@
-import { ref } from 'vue'
-import { hasCodeRule, hasCodes, emptyCodes } from './codes'
-import { api, type Rule } from './api'
-import {
-  defaultRule,
-  me,
-  selected,
-  modal,
-  prefs,
-  savePrefs,
-  loadMe,
-  go,
-  toast,
-  pushToggle,
-  signIn,
-  run,
-  error,
-} from './store'
+import { taskCount } from './tasks.ts'
+import { hasCodes, hasCodeRule } from './codes.ts'
+import { moments } from './agenda.ts'
+import { localDay, type Item, type Rule, type Prefs, type CodeRule } from './api.ts'
 
-export const step = ref(1)
-export const edit = ref('')
-export const picks = ref<string[]>([])
-export const rule = ref<Rule>(defaultRule())
-export const mail = ref(false),
-  push = ref(false),
-  cal = ref(false)
-export const resumed = ref(false)
-export function setup(ids: string[] = [], editing = false) {
-  step.value = ids.length ? 2 : 1
-  picks.value = [...ids]
-  edit.value = editing && me.value?.prefs?.games[ids[0]] ? ids[0] : ''
-  const base = me.value?.prefs?.games[edit.value]
-  rule.value = base ? JSON.parse(JSON.stringify(base)) : defaultRule()
-  rule.value.codes ??= emptyCodes()
-  mail.value = !!me.value?.prefs?.email
-  push.value = !!me.value?.push
-  cal.value = !!me.value?.calendar
-  resumed.value = false
-  modal.value = 'setup'
-  error.value = ''
+export const newSubscription = '/subscriptions/new'
+export const calendarPage = '/subscriptions/calendar'
+export const loginPage = '/subscriptions/login'
+export const gameSetup = (id: string) => newSubscription + '?game=' + encodeURIComponent(id)
+export const gameCodesSetup = (id: string) => gameSetup(id) + '&codes=1'
+export const dropSetup = (id: string) => newSubscription + '?drop=' + encodeURIComponent(id)
+
+// Re-read the saved game at commit time. A guest may have logged in
+// after opening the code form, with schedules and tasks already set.
+export function applyGameCodes(p: Prefs, game: string, codes: CodeRule) {
+  if (!hasCodes(game)) return
+  const existing = p.games[game]
+  if (hasCodeRule(codes)) {
+    const rule = existing ?? { types: [], before: 60, last: 1440 }
+    p.games[game] = { ...rule, codes: { ...codes } }
+  } else if (existing && (existing.types.length || taskCount(existing))) {
+    delete existing.codes
+  }
 }
-export function submit() {
-  if (!me.value?.id) {
-    signIn('登录以保存订阅', () => {
-      resumed.value = true
-      mail.value ||= me.value!.prefs.email
-      push.value ||= me.value!.push
-      cal.value ||= !!me.value!.calendar
-    })
-    return
-  }
-  if (mail.value && !me.value.email) {
-    signIn('绑定邮箱', () => toast('邮箱已验证，请确认订阅'), 'bind')
-    return
-  }
-  run(async () => {
-    const p = prefs()
-    for (const id of picks.value) {
-      const next = { ...rule.value }
-      if (!hasCodes(id) || !hasCodeRule(next.codes)) delete next.codes
-      p.games[id] = next
-    }
-    p.email = mail.value
-    await savePrefs(p)
-    const failures: string[] = []
-    if (push.value !== !!me.value?.push) {
-      try {
-        await pushToggle(push.value)
-      } catch (e) {
-        failures.push(e instanceof Error ? e.message : '浏览器通知设置失败')
+
+export function validSelection(picks: string[], rule: Rule) {
+  const hasTasks =
+    picks.length === 1
+      ? taskCount(rule) > 0
+      : rule.tasks?.daily !== undefined || rule.tasks?.weekly !== undefined
+  return (
+    picks.length > 0 &&
+    (hasTasks || rule.types.length > 0 || (hasCodeRule(rule.codes) && picks.every(hasCodes)))
+  )
+}
+
+export function applyRules(prefs: Prefs, picks: string[], rule: Rule) {
+  for (const id of picks) {
+    const next = { ...rule, types: [...rule.types] }
+    if (!hasCodes(id) || !hasCodeRule(rule.codes)) delete next.codes
+    else next.codes = { ...rule.codes! }
+    const tasksForGame = rule.tasks ?? prefs.games[id]?.tasks
+    if (tasksForGame) next.tasks = { ...tasksForGame }
+    if (picks.length > 1) {
+      // Bulk edits may only apply shared templates. Keep per-game exceptions.
+      const tasks = { ...prefs.games[id]?.tasks }
+      for (const key of ['daily', 'weekly']) {
+        if (rule.tasks?.[key] !== undefined) tasks[key] = tasks[key] ?? rule.tasks[key]
       }
+      if (Object.keys(tasks).length) next.tasks = tasks
+      else delete next.tasks
     }
-    if (cal.value && !me.value?.calendar) {
-      try {
-        await api('me/calendars', 'POST', {})
-        await loadMe()
-      } catch {
-        failures.push('日历链接创建失败')
-      }
+    prefs.games[id] = next
+  }
+}
+
+export function setEventReminder(prefs: Prefs, event: Item, enabled: boolean) {
+  for (const id of event.aliases ?? []) delete prefs.overrides[id]
+  if (enabled === !!prefs.games[event.game]?.types.includes(event.kind)) delete prefs.overrides[event.id]
+  else prefs.overrides[event.id] = enabled
+}
+
+export function upcoming(items: Item[], games: string[], rule: Rule, now: number, prefs?: Prefs) {
+  const today = localDay(new Date(now))
+  const list = items.filter((e) => {
+    if (!games.includes(e.game) || e.cancelled || e.tentative) return false
+    if (e.kind === 'code') return hasCodes(e.game) && hasCodeRule(prefs?.dropRules?.[e.id] ?? rule.codes)
+    for (const id of [e.id, ...(e.aliases ?? [])]) {
+      if (prefs?.overrides[id] !== undefined) return prefs.overrides[id]
     }
-    selected.value = []
-    go('/subscriptions')
-    if (failures.length) error.value = '游戏订阅已保存。' + failures.join('。')
-    else if (cal.value && me.value?.calendar) modal.value = 'calendar'
-    else toast('已保存订阅')
+    return rule.types.includes(e.kind)
   })
+  return moments(list, false)
+    .filter((m) => (m.at === null ? m.day >= today : m.at > now))
+    .slice(0, 3)
+}
+
+export function hasCalendarItems(p: Prefs) {
+  return (
+    Object.values(p.games).some(
+      (r) => r.types.length || r.codes?.calendar || (p.routine?.calendar && taskCount(r)),
+    ) ||
+    Object.values(p.overrides).some(Boolean) ||
+    Object.values(p.dropRules ?? {}).some((r) => r.calendar)
+  )
+}
+
+export function calendarLinks(address: string) {
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || !url.pathname.endsWith('.ics'))
+    return
+  const native = url.href.replace(/^https?:/, 'webcal:')
+  const remote = url.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  return {
+    native,
+    google: remote
+      ? 'https://calendar.google.com/calendar/render?cid=' + encodeURIComponent(native)
+      : '',
+    outlook: remote
+      ? 'https://outlook.live.com/calendar/0/addfromweb?url=' +
+        encodeURIComponent(url.href) +
+        '&name=Gentian'
+      : '',
+  }
 }

@@ -28,9 +28,6 @@
   main.wrap {
     padding-top: 22px;
   }
-  .feature {
-    --height: 300px;
-  }
   .hero-copy {
     padding-top: 34px;
   }
@@ -54,13 +51,6 @@
   .padded {
     padding: 18px;
   }
-  .overview .setting {
-    gap: 10px;
-  }
-  .overview .setting .icon {
-    width: 36px;
-    height: 36px;
-  }
   .filters button {
     padding: 7px 10px;
   }
@@ -68,7 +58,7 @@
     font-size: 16px;
   }
 }
-@media (max-width: 1000px) {
+@media (max-width: 1050px) {
   .search {
     width: 32px;
     padding: 0;
@@ -85,9 +75,6 @@
   }
   .hero-copy {
     padding: 30px 5% 65px;
-  }
-  .overview .setting > small {
-    font-size: 11px;
   }
   .legend {
     gap: 10px;
@@ -108,21 +95,6 @@
     width: 24%;
     aspect-ratio: 1.65;
   }
-  .overview {
-    padding: 15px;
-  }
-  .overview .setting > small .dot {
-    display: none;
-  }
-  .overview .setting {
-    font-size: 13px;
-  }
-  .cal-card > svg {
-    width: 48px;
-  }
-  .cal-card {
-    padding: 15px;
-  }
   .filters button {
     padding-inline: 8px;
   }
@@ -140,7 +112,7 @@
     padding: 0 14px 14px;
   }
 }
-@media (max-width: 870px) {
+@media (max-width: 910px) {
   .head {
     gap: 9px;
   }
@@ -187,42 +159,27 @@
     padding-inline: 7px;
     font-size: 12.5px;
   }
-  .overview .bar h2 {
-    font-size: 16px;
-  }
-  .overview .quiet {
-    font-size: 12px;
-  }
-  .overview .setting .icon {
-    width: 31px;
-    height: 31px;
-  }
-  .overview .setting {
-    gap: 7px;
-  }
-  .cal-card p {
-    font-size: 12px;
-  }
-  .cal-card > svg {
-    display: none;
-  }
   .setting {
     font-size: 13px;
   }
   .legend {
     font-size: 11px;
   }
-  .choose .bar {
-    font-size: 14px;
-    padding: 12px;
-    gap: 8px;
-  }
-  .choose .bar .icon {
-    width: 32px;
-    height: 32px;
-  }
   .admin .padded {
     padding: 18px;
+  }
+}
+@media (min-width: 756px) and (max-width: 805px) {
+  .head nav {
+    gap: 13px;
+    margin-left: 5px;
+    font-size: 13px;
+  }
+  .head .create {
+    padding-inline: 9px;
+  }
+  .head {
+    gap: 8px;
   }
 }
 @media (max-width: 755px) {
@@ -274,19 +231,9 @@
   h2 {
     font-size: 17px;
   }
-  .feature,
   .layout,
   .admin .layout {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .feature {
-    --height: 238px;
-  }
-  .feature .month {
-    display: none;
-  }
-  .feature + .feed {
-    margin-top: 20px;
   }
   .hero-copy {
     padding: 26px 6% 56px;
@@ -314,14 +261,23 @@
   }
   .slides {
     right: 14px;
-    bottom: 14px;
+    bottom: 12px;
+    gap: 6px;
   }
   .slides button {
     width: 31px;
     height: 31px;
   }
   .dots {
-    bottom: 8px;
+    bottom: 12px;
+    max-width: calc(94.5% - 130px);
+  }
+  .dots button {
+    height: 31px;
+    width: 17px;
+  }
+  .dots .on {
+    width: 48px;
   }
   .month {
     padding: 18px 20px;
@@ -362,50 +318,8 @@
   .event-main h3 {
     font-size: 15px;
   }
-  .overview .setting .icon {
-    width: 38px;
-    height: 38px;
-  }
-  .overview .setting > small {
-    font-size: 13px;
-  }
-  .cal-card > svg {
-    display: block;
-  }
-  .cal-card,
-  .overview {
-    padding: 18px;
-  }
   .games {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .choose {
-    display: flex;
-    align-items: center;
-  }
-  .choose > img {
-    width: 31%;
-    height: 82px;
-  }
-  .choose .bar {
-    flex: 1;
-  }
-  .choose .bar .icon {
-    display: none;
-  }
-  .sky {
-    min-height: 150px;
-    padding: 22px;
-  }
-  .sky h1 {
-    font-size: 26px;
-  }
-  .sky p {
-    font-size: 13px;
-  }
-  .sky .glass {
-    font-size: 13px;
-    padding: 0 10px;
   }
   .tabs {
     justify-content: space-between;
@@ -456,11 +370,8 @@
     width: 32px;
     height: 32px;
   }
-  .feature {
-    --height: 213px;
-  }
-  .hero {
-    background-position: 60% 30%;
+  .hero-art {
+    object-position: 60% 30%;
   }
   .hero:before {
     background:
@@ -562,24 +473,6 @@
     width: 17px;
     height: 17px;
   }
-  .sky {
-    display: block;
-    padding: 18px;
-    min-height: 140px;
-  }
-  .sky h1 {
-    font-size: 24px;
-  }
-  .sky p {
-    margin: 4px 0 15px;
-  }
-  .sky .glass {
-    min-height: 31px;
-    font-size: 12px;
-  }
-  .choose > img {
-    height: 68px;
-  }
   .rule {
     padding: 14px;
     gap: 10px;
@@ -612,25 +505,6 @@
   }
   .dialog-body {
     padding: 19px;
-  }
-  .login-art {
-    margin: -19px -19px 16px;
-    height: 100px;
-    padding: 17px 19px;
-  }
-  .steps {
-    font-size: 12px;
-  }
-  .steps i {
-    margin-right: 4px;
-    width: 19px;
-    height: 19px;
-  }
-  .pick,
-  .setting.pick {
-    font-size: 13px;
-    padding: 11px 9px;
-    gap: 7px;
   }
   .actions {
     gap: 8px;
@@ -694,13 +568,6 @@
   .admin-label {
     display: none;
   }
-  .choices {
-    gap: 0 5px;
-  }
-  .choices .pick {
-    font-size: 12px;
-    padding-inline: 6px;
-  }
   .event-main .meta {
     font-size: 10.5px;
   }
@@ -727,9 +594,6 @@
   .hero h1 {
     font-size: 23px;
   }
-  .sky .glass {
-    font-size: 12px;
-  }
   .month {
     padding: 13px;
   }
@@ -749,5 +613,21 @@
   .fields:not(.two) input {
     margin: 0;
     width: 46%;
+  }
+}
+
+@media (max-width: 390px) {
+  .nav-count {
+    margin-left: 2px;
+    font-size: 10px;
+    line-height: 15px;
+    min-width: 15px;
+  }
+  .head nav {
+    font-size: 13px;
+    justify-content: space-between;
+  }
+  .head .logo {
+    font-size: 19px;
   }
 }

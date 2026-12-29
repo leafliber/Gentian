@@ -44,7 +44,7 @@ cd /opt/gentian
 ./scripts/gentian.py admin-token
 ```
 
-仅在私有终端读取管理令牌。编辑 [Caddy 站点示例](../deploy/shared/Caddyfile.example)，替换域名后并入已有配置。验证后在合适的维护窗口重建代理容器以应用新增网络。请核对上游代理、CDN 与访问日志对私人日历路径的处理，参考 [Caddy 请求头说明](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)。应用通过 `gentian-web:8080` 接受请求，无需发布宿主机端口。根目录的 `docker compose up` 仅用于开发。
+仅在私有终端读取管理令牌。编辑 [Caddy 站点示例](../deploy/shared/Caddyfile.example)，替换域名后并入已有配置。验证后在合适的维护窗口重建代理容器以应用新增网络。请核对上游代理、CDN 与访问日志对私人日历、OAuth、MCP 和订阅预览路径的处理。已有实例请按站点示例补全 `@private` 和 `log_skip` 以避免记录授权参数和预览标识，参考 [Caddy 请求头说明](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)。应用通过 `gentian-web:8080` 接受请求，无需发布宿主机端口。根目录的 `docker compose up` 仅用于开发。
 
 ## 统一备份
 

@@ -1,17 +1,8 @@
 <script setup lang="ts">
-import SelectMenu from './SelectMenu.vue'
+import EventAction from './EventAction.vue'
+import GamePicks from './GamePicks.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
-import {
-  Bell,
-  BellPlus,
-  CalendarDays,
-  ChartNoAxesGantt,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Gamepad2,
-  X,
-} from '@lucide/vue'
+import { CalendarDays, ChartNoAxesGantt, ChevronDown, ChevronLeft, ChevronRight, X } from '@lucide/vue'
 import {
   dayOf,
   format,
@@ -19,19 +10,30 @@ import {
   localDay,
   period,
   type Item,
+  type Game,
   type Kind,
   eventTitle as title,
   eventStage as stage,
 } from './api'
-import { gameChoices, items, kinds, match, name, cover, fallback, completed, inScope } from './store'
+import { items, kinds, name, cover, fallback, completed } from './store'
 import { firstMonday, shift, tracks } from './timeline'
 
-const props = defineProps<{ now: number; ready: boolean; expired: (item: Item) => boolean }>()
+const props = defineProps<{
+  now: number
+  expired: (item: Item) => boolean
+  events: Item[]
+  pool: Game[]
+  flat: string
+  all: boolean
+}>()
+const selectedGames = defineModel<string[]>('selectedGames', { required: true })
+const category = defineModel<Kind | ''>('category', { required: true })
 const selected = defineModel<string>('selected', { required: true })
 const emit = defineEmits<{
   detail: [id: string]
   remind: [item: Item]
   refresh: []
+  clear: []
 }>()
 
 const compact = window.matchMedia('(max-width: 980px)')
@@ -65,21 +67,10 @@ const rangeLabel = computed(() => {
   const end = first.value.slice(0, 4) === last.value.slice(0, 4) ? last.value.slice(5) : last.value
   return (first.value + ' – ' + end).replaceAll('-', '.')
 })
-const kind = ref<Kind | ''>('')
-const game = ref('')
 const ongoing = ref(true)
 const typeNames = { ...labels, banner: '卡池' }
 const rows = computed(() =>
-  tracks(
-    items.value.filter(
-      (e) =>
-        inScope(e) && (!kind.value || e.kind === kind.value) && (!game.value || e.game === game.value),
-    ),
-    first.value,
-    length.value,
-    selected.value,
-    ongoing.value,
-  ),
+  tracks(props.events, first.value, length.value, selected.value, ongoing.value),
 )
 const timeline = ref<HTMLElement>()
 
@@ -106,7 +97,8 @@ function jump(event: Event) {
   selected.value = input.value
 }
 function reset() {
-  game.value = kind.value = selected.value = ''
+  emit('clear')
+  selected.value = ''
   ongoing.value = true
 }
 function shortRange(e: Item) {
@@ -125,6 +117,7 @@ function pointLabel(e: Item) {
 
 <template>
   <section class="timeline" ref="timeline" aria-label="日历时间轴">
+    <GamePicks v-model="selectedGames" :pool="pool" :all="all" />
     <div class="time-tools">
       <div class="time-nav">
         <div class="time-arrows">
@@ -159,15 +152,18 @@ function pointLabel(e: Item) {
 
     <div class="time-filters">
       <div class="time-types" role="group" aria-label="按类型筛选">
-        <button :aria-pressed="!kind" @click="kind = ''">全部</button>
-        <button v-for="k in kinds" :key="k" :data-type="k" :aria-pressed="kind === k" @click="kind = k">
+        <button :aria-pressed="!category" @click="category = ''">全部</button>
+        <button
+          v-for="k in kinds"
+          :key="k"
+          :data-type="k"
+          :aria-pressed="category === k"
+          @click="category = k"
+        >
           <i></i>{{ typeNames[k] }}
         </button>
       </div>
       <label class="inline"><input type="checkbox" v-model="ongoing" />包括持续中</label>
-      <SelectMenu class="time-game" label="按游戏筛选" v-model="game" :options="gameChoices"
-        ><Gamepad2
-      /></SelectMenu>
     </div>
 
     <div class="time-panel panel" :style="{ '--days': length }">
@@ -286,23 +282,22 @@ function pointLabel(e: Item) {
               </span>
             </span>
           </button>
-          <button
-            v-if="!expired(row.item) && !row.item.tentative && !completed(row.item)"
-            class="time-alert"
-            :class="{ chosen: match(row.item) }"
-            :aria-label="(match(row.item) ? '取消提醒 ' : '提醒我 ') + row.item.title"
-            :title="match(row.item) ? '取消提醒' : '提醒我'"
-            @click="emit('remind', row.item)"
-          >
-            <Bell v-if="match(row.item)" /><BellPlus v-else />
-          </button>
+          <div class="time-alert">
+            <EventAction
+              compact
+              :item="row.item"
+              :now="now"
+              :expired="expired(row.item)"
+              @remind="emit('remind', $event)"
+            />
+          </div>
         </article>
       </div>
       <div class="empty" v-else>
         <CalendarDays />
         <p>
           {{
-            !ready || !items.length
+            !items.length
               ? '正在同步官方公告，请稍后刷新'
               : selected
                 ? '这一天没有符合条件的日程'
@@ -310,7 +305,11 @@ function pointLabel(e: Item) {
           }}
         </p>
         <button class="link" v-if="!items.length" @click="emit('refresh')">刷新日程</button>
-        <button class="link" v-else-if="kind || game || selected || !ongoing" @click="reset">
+        <button
+          class="link"
+          v-else-if="category || selectedGames.length || selected || !ongoing || flat"
+          @click="reset"
+        >
           清除筛选
         </button>
         <button class="link" v-else @click="move(0)">回到今天</button>

@@ -11,5 +11,17 @@ for (const file of readdirSync(new URL('./public/art/', import.meta.url), { recu
 export default defineConfig({
   define: { 'import.meta.env.GENTIAN_BUNDLED_ART': JSON.stringify(localArt) },
   plugins: [vue()],
-  server: { proxy: { '/api': 'http://127.0.0.1:8080', '/cal/': 'http://127.0.0.1:8080' } },
+  server: {
+    proxy: Object.fromEntries(
+      [
+        '/api',
+        '/cal/',
+        '/mcp',
+        '/.well-known/oauth-',
+        '/oauth/register',
+        '/oauth/token',
+        '/oauth/revoke',
+      ].map((prefix) => [prefix, 'http://127.0.0.1:8080']),
+    ),
+  },
 })

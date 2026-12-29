@@ -27,7 +27,47 @@ helper=debian:trixie-slim
 docker image inspect "$helper" >/dev/null 2>&1 || docker pull "$helper" >&2
 image=$(docker inspect --format '{{.Image}}' "$id")
 # Pin the matching image outside the application repo's tags.
-docker image tag "$image" "gentian-offline:$dst"
+pin_gentian_runtime() (
+    # Docker may have dropped the old image after a build replaced :latest.
+    # Repackage only the two immutable files of the local scratch image.
+    # A container commit would also retain environment credentials.
+    test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.Config.WorkingDir}} {{.Config.Entrypoint}}' "$id")" = 'true 10001:10001 /app [/app/gentian]'
+    test "$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{end}}' "$id")" = '/data'
+    temp=$(mktemp -d)
+    verify=''
+    trap 'if [ -n "$verify" ]; then docker container rm -v "$verify" >/dev/null; fi; rm -rf -- "$temp"' EXIT
+    mkdir -p "$temp/dirs/data"
+    docker cp "$id:/app/gentian" "$temp/gentian"
+    docker cp "$id:/etc/ssl/certs/ca-certificates.crt" "$temp/ca-certificates.crt"
+    for file in gentian ca-certificates.crt; do
+        test -s "$temp/$file" && test ! -L "$temp/$file" || exit 1
+    done
+    docker build --network none --quiet -t "gentian-offline:$dst" -f - "$temp" >&2 <<'DOCKERFILE'
+FROM scratch
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY gentian /app/gentian
+COPY --chown=10001:10001 --chmod=0700 dirs/ /
+WORKDIR /app
+ENV DATA_DIR=/data
+VOLUME ["/data"]
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["/app/gentian"]
+DOCKERFILE
+    verify=$(docker create --network none "gentian-offline:$dst" version)
+    docker cp "$verify:/app/gentian" "$temp/check-app"
+    docker cp "$verify:/etc/ssl/certs/ca-certificates.crt" "$temp/check-ca"
+    cmp "$temp/gentian" "$temp/check-app"
+    cmp "$temp/ca-certificates.crt" "$temp/check-ca"
+    docker run --rm --network none --read-only --cap-drop ALL "gentian-offline:$dst" version >&2
+)
+if docker image inspect "$image" >/dev/null 2>&1; then
+    docker image tag "$image" "gentian-offline:$dst"
+else
+    echo '原镜像索引已丢失，正在校验并保留本机只读容器的程序和 CA 证书。' >&2
+    pin_gentian_runtime
+    image=$(docker image inspect --format '{{.Id}}' "gentian-offline:$dst")
+fi
 docker volume create --label gentian.role=backup --label "gentian.source=$src" \
     --label "gentian.image=$image" "$dst" >/dev/null
 restart=false

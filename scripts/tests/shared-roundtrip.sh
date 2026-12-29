@@ -10,10 +10,13 @@ docker exec "$project-proxy" wget -qO /dev/null http://127.0.0.1:8090/admin
 docker run --rm --network "$project-proxy" --entrypoint wget caddy:2-alpine \
     -SO /dev/null "http://$project-proxy:8090/admin" 2>&1 | grep '404'
 docker exec "$project-proxy" wget -qO- http://127.0.0.1:8090/cal/private-canary.ics 2>/dev/null || true
+docker exec "$project-proxy" wget -qO /dev/null 'http://127.0.0.1:8090/oauth/authorize?state=private-canary'
+docker exec "$project-proxy" wget -qO /dev/null 'http://127.0.0.1:8090/subscriptions/confirm?id=private-canary'
+docker exec "$project-proxy" wget -qO /dev/null 'http://127.0.0.1:8090/api/v1/me/drafts/private-canary' 2>/dev/null || true
 docker logs "$project-proxy" > "$base/proxy.log" 2>&1
 grep -q '/healthz' "$base/proxy.log"
 if grep -q 'private-canary' "$base/proxy.log"; then
-    echo 'Calendar URL exposed in proxy logs' >&2
+    echo 'Private URL exposed in proxy logs' >&2
     exit 1
 fi
 mkdir -p "$base/stage/opt" "$base/restore"

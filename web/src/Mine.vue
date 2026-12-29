@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   ArrowRight,
+  Bot,
   Plus,
   Fingerprint,
   Mail,
@@ -10,25 +11,21 @@ import {
   CalendarPlus,
   BellRing,
   SlidersHorizontal,
-  Check,
-  UserRound,
+  ArrowUpRight,
   KeyRound,
 } from '@lucide/vue'
+import TaskPage from './TaskPage.vue'
+import AssistantPage from './AssistantPage.vue'
+import { taskCount } from './tasks'
 import { api, labels, dateLabel } from './api'
 import {
   name,
+  page,
   logo,
-  cover,
-  signIn,
   me,
-  games,
-  items,
-  selected,
-  match,
-  completed,
+  drops,
   go,
   tab,
-  modal,
   loadMe,
   savePrefs,
   prefs,
@@ -38,10 +35,23 @@ import {
   logout,
   toast,
 } from './store'
-import { setup } from './setup'
+import { calendarLinks, calendarPage, dropSetup, gameSetup, loginPage, newSubscription } from './setup'
 import { codeSummary } from './codes'
-import { drops } from './store'
-defineEmits<{ open: [id: string] }>()
+defineProps<{ alertCount: number }>()
+const active = computed(() =>
+  page.value === '/subscriptions/tasks'
+    ? 'tasks'
+    : page.value === '/subscriptions/ai'
+      ? 'ai'
+      : tab.value,
+)
+function open(key: string) {
+  if (key === 'tasks' || key === 'ai') go('/subscriptions/' + key)
+  else {
+    if (page.value !== '/subscriptions') go('/subscriptions')
+    tab.value = key
+  }
+}
 function resetCode(id: string) {
   run(async () => {
     const p = prefs()
@@ -50,26 +60,28 @@ function resetCode(id: string) {
     toast('已恢复游戏设置')
   })
 }
-const alertCount = computed(
-  () => items.value.filter((e) => !e.cancelled && !e.tentative && !completed(e) && match(e)).length,
-)
 const count = computed(() => Object.keys(me.value?.prefs.games || {}).length)
-function enter() {
-  signIn('登录以管理订阅', () => {
-    if (selected.value.length) setup(selected.value)
-  })
-}
+const native = computed(() => calendarLinks(me.value?.calendar || '')?.native)
+const removing = ref('')
 function remove(id: string) {
-  if (!confirm('取消「' + name(id) + '」的游戏订阅？单独设置的提醒会保留。')) return
   run(async () => {
     const p = prefs()
     delete p.games[id]
     await savePrefs(p)
+    removing.value = ''
     toast('已取消订阅')
   })
 }
+const updating = ref('')
+function updateChannel(message: string, task: () => Promise<void>) {
+  if (busy.value) return
+  updating.value = message
+  run(task).finally(() => {
+    updating.value = ''
+  })
+}
 function toggleChanges() {
-  run(async () => {
+  updateChannel('正在保存变更通知…', async () => {
     const p = prefs()
     p.muteChanges = !p.muteChanges
     await savePrefs(p)
@@ -78,10 +90,10 @@ function toggleChanges() {
 }
 function toggleMail() {
   if (!me.value?.email) {
-    signIn('绑定邮箱', () => toast('已绑定，请开启邮件通知'), 'bind')
+    go(loginPage + '?mode=bind&next=mail')
     return
   }
-  run(async () => {
+  updateChannel('正在保存邮件设置…', async () => {
     const p = prefs()
     p.email = !p.email
     await savePrefs(p)
@@ -97,59 +109,33 @@ function detach(path: string) {
 </script>
 
 <template>
-  <div class="sky">
-    <div>
-      <h1>我的订阅</h1>
-      <p>
-        {{ me?.id ? me.email || '订阅账号 ' + me.id.slice(0, 7) : '先选游戏和提醒方式，保存时再登录。' }}
-      </p>
+  <template v-if="me?.id">
+    <div class="bar account-head">
+      <div>
+        <h1>我的订阅</h1>
+        <p>{{ me.email || '订阅账号 ' + me.id.slice(0, 7) }}</p>
+      </div>
+      <button class="quiet" :disabled="busy" @click="run(logout)"><LogOut />退出登录</button>
     </div>
-    <button v-if="me?.id" class="glass" :disabled="busy" @click="run(logout)"><LogOut />退出登录</button>
-    <button v-else class="glass" @click="enter">
-      <UserRound />{{ selected.length ? '登录并继续订阅' : '登录查看已有订阅' }}
-    </button>
-  </div>
-  <template v-if="!me?.id">
-    <div class="bar titlebar">
-      <h2>选择想关注的游戏</h2>
-      <span class="muted"
-        >{{ new Set(games.map((g) => g.studio)).size }} 家厂商 · {{ games.length }} 款游戏</span
-      >
-    </div>
-    <div class="games">
-      <label
-        v-for="g in games"
-        :key="g.id"
-        class="panel game choose"
-        :class="{ checked: selected.includes(g.id) }"
-      >
-        <img :src="cover(g.id)" alt="" /><span class="bar"
-          ><img class="icon" :src="logo(g.id)" alt="" /><b>{{ g.name }}</b
-          ><input type="checkbox" :value="g.id" v-model="selected"
-        /></span>
-      </label>
-    </div>
-    <div class="actions">
-      <span class="muted">已选择 {{ selected.length }} 款游戏</span
-      ><button class="primary" @click="setup(selected)" :disabled="!selected.length">
-        下一步<ArrowRight />
-      </button>
-    </div>
-  </template>
-  <template v-else>
     <p class="panel padded" role="status" v-if="me.notificationsPaused">
       管理员已暂停此账号的邮件和浏览器通知。订阅设置仍会保留，私人日历可继续使用。
     </p>
     <nav class="tabs">
       <button
-        v-for="(label, k) in { manage: '订阅管理', alerts: '我的提醒 ' + alertCount, keys: '登录方式' }"
-        :class="{ active: tab === k }"
-        @click="tab = k"
+        v-for="(label, k) in {
+          manage: '订阅管理',
+          tasks: '周期任务',
+          ai: 'AI 助手',
+          alerts: '我的提醒 ' + alertCount,
+          keys: '登录方式',
+        }"
+        :class="{ active: active === k }"
+        @click="open(k)"
       >
         {{ label }}
       </button>
     </nav>
-    <slot v-if="tab === 'alerts'"></slot>
+    <TaskPage v-if="active === 'tasks'" /><AssistantPage v-else-if="active === 'ai'" />
     <div v-else-if="tab === 'keys'" class="layout">
       <section class="panel padded">
         <h2>邮箱与通行密钥</h2>
@@ -162,7 +148,7 @@ function detach(path: string) {
             v-if="!me.email"
             :disabled="busy || !me.smtp"
             class="link"
-            @click="signIn('绑定邮箱', () => toast('验证成功'), 'bind')"
+            @click="go(loginPage + '?mode=bind')"
           >
             绑定邮箱
           </button>
@@ -182,9 +168,7 @@ function detach(path: string) {
             移除
           </button>
         </div>
-        <button class="link" @click="signIn('添加通行密钥', () => toast('已添加通行密钥'), 'add')">
-          <Plus />添加通行密钥
-        </button>
+        <button class="link" @click="go(loginPage + '?mode=add')"><Plus />添加通行密钥</button>
       </section>
       <aside>
         <section class="panel padded">
@@ -194,40 +178,55 @@ function detach(path: string) {
         </section>
       </aside>
     </div>
-    <div class="layout" v-else>
+    <div class="layout" v-else-if="tab === 'manage'">
       <section>
-        <h2>
-          已订阅游戏 <span class="muted">{{ count }}</span>
-        </h2>
-        <div v-if="!count" class="panel empty">
-          <p>还没有订阅游戏</p>
-          <button class="link" @click="setup()"><Plus />添加订阅</button>
+        <div class="bar">
+          <h2>
+            已订阅游戏 <span class="muted">{{ count }}</span>
+          </h2>
+          <button class="link quick-calendar" @click="go(calendarPage)"><CalendarPlus />私人日历</button>
+        </div>
+        <div v-if="!count" class="panel empty starter">
+          <h3>选择你常玩的游戏</h3>
+          <p>关注版本、活动和前瞻，单条提醒仍会保留。</p>
+          <button class="primary" @click="go(newSubscription)"><Plus />添加订阅</button>
         </div>
         <div class="panel padded rule" v-for="(rule, id) in me.prefs.games" :key="id">
           <img class="icon" :src="logo(String(id))" alt="" />
           <div>
             <h3>{{ name(String(id)) }}</h3>
-            <p v-if="rule.types.length">{{ rule.types.map((k) => labels[k]).join('、') }}</p>
+            <p v-if="removing === id">取消后仍会保留单独设置的提醒。</p>
+            <p v-else-if="rule.types.length">{{ rule.types.map((k) => labels[k]).join('、') }}</p>
+            <p v-if="taskCount(rule)">
+              <button class="link" @click="open('tasks')">周期任务 · {{ taskCount(rule) }} 项</button>
+            </p>
             <p v-if="rule.codes">前瞻兑换码 · {{ codeSummary(rule.codes) }}</p>
             <small v-if="rule.types.length">{{
               [
-                rule.before ? '开始前 ' + rule.before + ' 分钟' : '',
-                rule.last ? '结束前 ' + rule.last / 60 + ' 小时' : '',
+                rule.before ? '开始前 ' + (rule.before === 60 ? '1 小时' : rule.before + ' 分钟') : '',
+                rule.last ? '结束前 ' + (rule.last === 1440 ? '1 天' : '1 小时') : '',
               ]
                 .filter(Boolean)
                 .join(' · ') || '不发送定时提醒'
             }}</small>
           </div>
           <div class="buttons">
-            <button class="outline" @click="setup([String(id)], true)"><SlidersHorizontal />编辑</button
-            ><button class="quiet" @click="remove(String(id))" :disabled="busy">取消订阅</button>
+            <button v-if="removing !== id" class="outline" @click="go(gameSetup(String(id)))">
+              <SlidersHorizontal />编辑
+            </button>
+            <button v-else class="outline" :disabled="busy" @click="remove(String(id))">
+              <span v-if="busy" class="spinner" />确认取消
+            </button>
+            <button class="quiet" @click="removing = removing === id ? '' : String(id)" :disabled="busy">
+              {{ removing === id ? '保留订阅' : '取消订阅' }}
+            </button>
           </div>
         </div>
         <template v-if="Object.keys(me.prefs.dropRules ?? {}).length">
           <h3>单场兑换码提醒</h3>
           <div v-for="(r, id) in me.prefs.dropRules" :key="id" class="setting">
             <span
-              ><button class="link" @click="$emit('open', String(id))">
+              ><button class="link" @click="go(dropSetup(String(id)))">
                 {{ name(String(id).split('-')[1]) }} ·
                 {{ drops.find((d) => d.id === id)?.version }} 前瞻</button
               ><small>{{ codeSummary(r) || '本场关闭' }}</small></span
@@ -237,8 +236,30 @@ function detach(path: string) {
         </template>
       </section>
       <aside>
+        <section class="panel padded calendar-entry">
+          <h2><CalendarPlus />私人日历</h2>
+          <p>
+            {{
+              me.calendar
+                ? '已生成私人地址。日历应用中添加一次即可持续同步。'
+                : '把已订阅的游戏日程同步到手机或电脑。'
+            }}
+          </p>
+          <a v-if="native" class="native" :href="native" rel="noreferrer"
+            >打开系统日历<ArrowUpRight
+          /></a>
+          <button class="link" @click="go(calendarPage)">
+            {{ me.calendar ? '其他日历与地址管理' : '订阅到日历' }} <ArrowRight />
+          </button>
+        </section>
         <section class="panel padded">
-          <h2>通知渠道</h2>
+          <h2>接收方式</h2>
+          <button class="setting" @click="open('ai')">
+            <Bot /><span>AI 助手<small>管理授权、安装 Skill 和定制简报</small></span
+            ><ArrowRight />
+          </button>
+          <p v-if="updating" role="status" class="inline"><span class="spinner" />{{ updating }}</p>
+          <p class="hint" v-if="!me.push && !me.prefs.email">开启浏览器或邮件通知，即可收到主动提醒。</p>
           <label class="setting"
             ><Monitor /><span>浏览器通知<small>当前设备</small></span
             ><input
@@ -246,7 +267,11 @@ function detach(path: string) {
               type="checkbox"
               :checked="me.push"
               :disabled="busy"
-              @click.prevent="run(() => pushToggle(!me?.push))"
+              @click.prevent="
+                updateChannel(me.push ? '正在关闭推送…' : '请允许通知，正在连接推送服务…', () =>
+                  pushToggle(!me?.push),
+                )
+              "
           /></label>
           <label class="setting"
             ><Mail /><span
@@ -272,13 +297,77 @@ function detach(path: string) {
               @click.prevent="toggleChanges"
             />
           </label>
-          <button class="setting" @click="modal = 'calendar'">
-            <CalendarPlus /><span
-              >日历订阅<small>{{ me.calendar ? '管理私人链接' : '同步到常用日历' }}</small></span
-            ><ArrowRight />
-          </button>
         </section>
       </aside>
     </div>
   </template>
 </template>
+
+<style scoped>
+.tabs {
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.tabs button {
+  flex: none;
+}
+@media (max-width: 650px) {
+  .tabs {
+    gap: 15px;
+    font-size: 13px;
+  }
+}
+.quick-calendar {
+  display: none;
+}
+@media (max-width: 755px) {
+  .quick-calendar {
+    display: inline-flex;
+    font-size: 13px;
+  }
+}
+.account-head p {
+  margin: 4px 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.starter {
+  margin-top: 12px;
+}
+.starter h3 {
+  color: var(--ink);
+}
+.starter button {
+  margin-top: 10px;
+}
+.starter svg {
+  width: 18px;
+  height: 18px;
+}
+.calendar-entry {
+  background: linear-gradient(130deg, var(--paper) 15%, var(--tint));
+}
+.calendar-entry p {
+  font-size: 13px;
+}
+.native {
+  background: var(--fill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  min-height: 42px;
+  color: white;
+  gap: 8px;
+  font-weight: 560;
+  margin-bottom: 8px;
+}
+.native:hover {
+  color: white;
+  filter: brightness(1.08);
+}
+.rule + h3 {
+  margin: 28px 0 10px;
+}
+</style>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gentian"
+  short_description: "查询游戏简报和兑换码，按授权更新进度并预览订阅与简报调整"
+  default_prompt: "使用 $gentian 总结今天未完成的任务、即将截止的活动、未兑换口令和重要变动。"

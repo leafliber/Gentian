@@ -3,6 +3,7 @@ import {
   api,
   errMessage,
   type Game,
+  type Cycle,
   type Item,
   type Prefs,
   type CodeDrop,
@@ -166,6 +167,7 @@ export interface Page<T> extends Pagination {
   items: T[]
 }
 export interface DocumentData extends Pagination {
+  cycles?: { method: string; checked: number; rules: Cycle[] }
   info: Summary
   text: string
   original: string

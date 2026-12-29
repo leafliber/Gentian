@@ -6,7 +6,6 @@
   font-variant-numeric: tabular-nums;
 }
 .agenda-filters,
-.game-picks,
 .node-filters,
 .local,
 .day-heading,
@@ -21,12 +20,6 @@
   justify-content: space-between;
   margin-bottom: 22px;
 }
-.game-picks {
-  gap: 7px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.game-picks button,
 .node-filters button,
 .jump-day,
 .day-off {
@@ -41,20 +34,6 @@
   border-radius: 10px;
   flex: none;
 }
-.game-picks button {
-  gap: 6px;
-  padding: 0 10px;
-}
-.game-picks button:focus-visible {
-  outline-offset: -3px;
-}
-.game-picks img {
-  object-fit: cover;
-  width: 23px;
-  height: 23px;
-  border-radius: 6px;
-}
-.game-picks button[aria-pressed='true'],
 .day-off {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: var(--tint);
@@ -314,26 +293,6 @@
   font-size: 11.5px;
   white-space: nowrap;
 }
-.agenda-remind,
-.reminder-space {
-  width: 34px;
-  height: 34px;
-  flex: none;
-}
-.agenda-remind {
-  z-index: 1;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  color: var(--muted);
-}
-.agenda-remind svg {
-  width: 16px;
-}
-.agenda-remind.chosen,
-.agenda-remind:hover {
-  background: var(--tint);
-  color: var(--accent);
-}
 .quiet-day {
   margin: 4px 0 10px calc(var(--clock) + var(--lane));
   font-size: 13px;
@@ -357,12 +316,10 @@
 .release-list .setting {
   gap: 12px;
 }
-.release-list .setting span,
-.still-running span {
+.release-list .setting span {
   flex: 1;
 }
-.release-list .setting svg,
-.still-running svg {
+.release-list .setting svg {
   color: var(--muted);
 }
 .still-running {
@@ -375,14 +332,72 @@
   display: inline;
   margin-left: 6px;
 }
-.still-running button {
-  width: 100%;
-  text-align: left;
-  padding: 12px 0;
-  gap: 0;
+.entry.finished {
+  --tone: var(--muted);
 }
-.still-running button:last-child {
-  padding-bottom: 0;
+.finished .entry-label strong {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.flat-list {
+  padding: var(--pad);
+}
+.flat-list h2 small {
+  display: inline;
+  margin-left: 8px;
+}
+.flat-list .bar {
+  margin-bottom: 8px;
+}
+.flat-entry {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.flat-entry + .flat-entry {
+  border-top: 1px solid var(--line);
+}
+.event-info {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 13px;
+  text-align: left;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.event-info img {
+  width: 38px;
+  height: 38px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin: 0;
+}
+.event-info b {
+  font-size: 15px;
+  font-weight: 590;
+}
+.event-info small {
+  font-size: 12px;
+}
+@media (max-width: 500px) {
+  .entry-content img {
+    display: none;
+  }
+  .event-info,
+  .flat-entry {
+    gap: 9px;
+  }
+  .event-info b {
+    font-size: 14px;
+  }
+  .event-info img {
+    width: 32px;
+    height: 32px;
+  }
+  .event-info small {
+    font-size: 11px;
+  }
 }
 @media (max-width: 1050px) {
   .agenda {
@@ -401,19 +416,11 @@
   .entry-label strong {
     font-size: 14px;
   }
-  .game-picks button {
-    padding: 0 10px;
-    gap: 6px;
-  }
 }
 @media (max-width: 900px) {
   .agenda-filters {
     gap: 10px;
   }
-  .game-picks {
-    gap: 5px;
-  }
-  .game-picks button,
   .node-filters button {
     padding: 0 8px;
     font-size: 12px;
@@ -450,10 +457,6 @@
     align-items: stretch;
     margin: 0 0 16px;
   }
-  .game-picks {
-    gap: 7px;
-  }
-  .game-picks button,
   .node-filters button,
   .jump-day {
     height: 34px;
@@ -547,25 +550,6 @@
     font-size: 11px;
     padding: 3px 6px;
   }
-  .agenda-remind,
-  .reminder-space {
-    width: 29px;
-    height: 29px;
-  }
-  .agenda-remind svg {
-    width: 15px;
-  }
-  .game-picks img {
-    width: 20px;
-    height: 20px;
-  }
-  .game-picks {
-    gap: 5px;
-  }
-  .game-picks button {
-    padding: 0 6px;
-    gap: 4px;
-  }
   .rail {
     padding-top: 5px;
   }
@@ -581,7 +565,6 @@
     --lane: 23px;
   }
   .entry-content img,
-  .game-picks img,
   .history svg {
     display: none;
   }

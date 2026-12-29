@@ -1,112 +1,82 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ArrowUpRight, Bell, Check, Copy, Gift, ChevronRight } from '@lucide/vue'
-import { api, dateLabel, type CodeDrop } from './api'
+import { computed } from 'vue'
 import {
-  busy,
-  me,
-  shortName,
-  logo,
-  guestCodeMarks,
-  markGuestCode,
-  pendingCodeSettings,
-  prefs,
-  savePrefs,
-  run,
-  signIn,
-  toast,
-  go,
-} from './store'
-import { codeState, codeExpiry, codeSummary, emptyCodes, hasCodeRule } from './codes'
-import CodeOptions from './CodeOptions.vue'
-const props = defineProps<{ drop: CodeDrop; now: number; compact?: boolean }>()
+  ArrowUpRight,
+  Bell,
+  Check,
+  Circle,
+  CircleCheck,
+  Copy,
+  CopyPlus,
+  Gift,
+  ChevronRight,
+  Clock3,
+  BadgeCheck,
+} from '@lucide/vue'
+import { dateLabel, type CodeDrop } from './api'
+import { busy, me, shortName, logo, cover, marks, go } from './store'
+import { codeState, codeDeadline, codeExpiry, codeSummary, hasCodeRule } from './codes'
+import { countdown } from './agenda'
+import { useRedemption } from './redemption'
+import { dropSetup } from './setup'
+const props = defineProps<{ drop: CodeDrop; now: number; featured?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 const state = computed(() => codeState(props.drop, props.now))
 const available = computed(() => state.value === '已公布')
-const marks = computed(() => (me.value?.id ? (me.value.codeMarks ?? {}) : guestCodeMarks.value))
 const codes = computed(() => props.drop.codes.filter((c) => !c.revoked))
-const count = computed(() => codes.value.filter((c) => marks.value[c.id]).length)
-const copied = ref('')
-const expanded = ref(!props.compact && pendingCodeSettings.value === props.drop.id)
-if (expanded.value) pendingCodeSettings.value = ''
+const remaining = computed(() => codes.value.filter((c) => !marks.value[c.id]))
+const until = computed(() => {
+  const end = props.drop.end
+  return available.value && !props.drop.conflict && end && end.length > 10 ? Date.parse(end) : 0
+})
+function copyRemaining() {
+  const values = remaining.value.map((c) => c.value)
+  if (values.length) copy(props.drop.id, values.join('\n'), values.length)
+}
+const { copy, mark, copied } = useRedemption()
 const current = computed(
   () => me.value?.prefs?.dropRules?.[props.drop.id] ?? me.value?.prefs?.games[props.drop.game]?.codes,
 )
 const override = computed(() => !!me.value?.prefs?.dropRules?.[props.drop.id])
-const edit = ref({ ...emptyCodes(), ...current.value })
-watch(
-  [current, () => props.drop.id],
-  () => {
-    if (!expanded.value) edit.value = { ...emptyCodes(), ...current.value }
-  },
-  { immediate: true },
-)
-function options() {
-  if (!me.value?.id) {
-    const id = props.drop.id
-    signIn('登录后设置本场兑换码提醒', () => {
-      pendingCodeSettings.value = id
-    })
-    return
-  }
-  expanded.value = !expanded.value
-  edit.value = { ...emptyCodes(), ...current.value }
-}
-function commit(reset = false) {
-  run(async () => {
-    const p = prefs()
-    p.dropRules ??= {}
-    if (reset) delete p.dropRules[props.drop.id]
-    else p.dropRules[props.drop.id] = { ...edit.value }
-    await savePrefs(p)
-    expanded.value = false
-    toast(reset ? '已恢复游戏订阅设置' : '本场兑换码设置已保存')
-  })
-}
-async function copy(id: string, value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    copied.value = id
-    toast('兑换码已复制')
-  } catch {
-    toast('浏览器无法自动复制，请长按或选中口令手动复制')
-  }
-}
-function mark(id: string) {
-  const done = !marks.value[id]
-  if (!me.value?.id) {
-    markGuestCode(id, done)
-    return
-  }
-  run(async () => {
-    const account = me.value!
-    await api('me/code-marks/' + id, 'PUT', { done })
-    account.codeMarks ??= {}
-    account.codeMarks[id] = done
-    toast(done ? '已标记为已兑换，停止这条提醒' : '已撤销兑换标记')
-  })
-}
 </script>
 <template>
-  <section class="code-card" :class="{ panel: compact }">
-    <header class="bar">
-      <button v-if="compact" class="code-title" @click="emit('open', drop.id)">
-        <img class="icon" :src="logo(drop.game)" alt="" /><span
-          >{{ shortName(drop.game) }} · {{ drop.version }} <span class="title-lock">前瞻兑换码</span
-          ><small>国服 · {{ state }} · 已兑换 {{ count }} / {{ codes.length }}</small></span
-        >
-        <ChevronRight />
-      </button>
-      <h3 v-else><Gift />前瞻兑换码</h3>
-      <span class="tag" :class="available ? 'green' : 'grey'">{{
-        compact ? codes.length + ' 条' : state
-      }}</span>
-    </header>
-    <p class="hint">{{ codeExpiry(drop, now) }}</p>
-    <div class="code-entries" :class="{ grouped: compact && codes.length > 1 }">
+  <section class="code-card" :class="{ panel: featured }">
+    <template v-if="featured">
+      <header class="feature-head">
+        <img :src="cover(drop.game)" class="art" alt="" />
+        <div class="identity">
+          <img class="icon" :src="logo(drop.game)" alt="" />
+          <div>
+            <h2>{{ shortName(drop.game) }} · {{ drop.version }} 版本前瞻</h2>
+            <div class="tracking">
+              已标记 {{ codes.length - remaining.length }} / {{ codes.length }} 个
+            </div>
+          </div>
+        </div>
+        <div class="expiry">
+          <strong v-if="until"><Clock3 />距截止 {{ countdown(until, now) }}</strong>
+          <span>{{ codeDeadline(drop, now) }}</span>
+        </div>
+      </header>
+      <div class="bar batch">
+        <b>待兑换 {{ remaining.length }} 个</b>
+        <button v-if="remaining.length > 1" class="link" @click="copyRemaining">
+          <Check v-if="copied === drop.id" /><CopyPlus v-else />
+          {{ copied === drop.id ? '已复制' : '复制全部待兑换码' }}
+        </button>
+      </div>
+    </template>
+    <template v-else>
+      <header class="bar">
+        <h3><Gift />前瞻兑换码</h3>
+        <span class="tag" :class="available ? 'green' : 'grey'">{{ state }}</span>
+      </header>
+      <p class="hint">{{ codeExpiry(drop, now) }}</p>
+    </template>
+    <div class="code-entries">
       <div
         class="code-entry"
-        v-for="gift in compact ? codes : drop.codes"
+        v-for="gift in featured ? codes : drop.codes"
         :key="gift.id"
         :class="{ used: marks[gift.id] || gift.revoked }"
       >
@@ -122,30 +92,47 @@ function mark(id: string) {
             >新</span
           ><b>{{ gift.value }}</b
           ><small v-if="gift.reward">{{ gift.reward }}</small
-          ><small v-if="!compact"
+          ><small v-if="!featured"
             >{{ dateLabel(gift.released || gift.found) }} {{ gift.released ? '公布' : '首次收录' }} ·
             本地时间</small
           >
         </div>
         <span class="tag grey" v-if="gift.revoked">已撤回</span>
         <div class="tools" v-else-if="available">
-          <button class="mark" :disabled="busy" :aria-pressed="!!marks[gift.id]" @click="mark(gift.id)">
-            <Check />{{ marks[gift.id] ? '已兑换 · 撤销' : '标记已兑换' }}
-          </button>
           <button
             :class="marks[gift.id] ? 'outline' : 'primary'"
             :aria-label="'复制 ' + gift.value"
             @click="copy(gift.id, gift.value)"
           >
-            <Copy />{{ copied === gift.id ? '已复制' : '复制' }}
+            <Check v-if="copied === gift.id" /><Copy v-else />{{
+              copied === gift.id ? '已复制' : '复制'
+            }}
+          </button>
+          <button
+            class="mark"
+            :disabled="busy"
+            :aria-pressed="!!marks[gift.id]"
+            :aria-label="(marks[gift.id] ? '撤销兑换标记 ' : '标记已兑换 ') + gift.value"
+            @click="mark(gift.id)"
+          >
+            <CircleCheck v-if="marks[gift.id]" /><Circle v-else />{{
+              marks[gift.id] ? '已兑 · 撤销' : '标记已兑'
+            }}
           </button>
         </div>
         <small v-else-if="marks[gift.id]">已标记兑换</small>
       </div>
     </div>
-    <button v-if="compact" class="link more-codes" @click="emit('open', drop.id)">
-      查看来源及本场提醒<ChevronRight />
-    </button>
+    <div v-if="featured" class="code-foot">
+      <button class="source" @click="emit('open', drop.id)">
+        <BadgeCheck />官方来源<template v-if="drop.checked">
+          · {{ dateLabel(drop.checked) }} 核对</template
+        ><ChevronRight />
+      </button>
+      <button class="link" @click="go(dropSetup(drop.id))">
+        <Bell />{{ hasCodeRule(current) || override ? '编辑本场提醒' : '本场提醒' }}
+      </button>
+    </div>
     <template v-else>
       <small v-if="!me?.id && available">兑换标记保存在当前设备。登录后可使用账号标记并设置提醒。</small>
       <details class="proof">
@@ -163,25 +150,12 @@ function mark(id: string) {
         </div>
       </details>
       <div v-if="available || state === '即将开播' || state === '等待发码' || override">
-        <button class="outline wide" :aria-expanded="expanded" @click="options">
-          <Bell />{{ expanded ? '收起设置' : hasCodeRule(current) ? '编辑本场提醒' : '本场兑换码提醒' }}
+        <button class="outline wide" @click="go(dropSetup(drop.id))">
+          <Bell />{{ hasCodeRule(current) || override ? '编辑本场提醒' : '本场兑换码提醒' }}
         </button>
-        <small v-if="!expanded && current"
-          >{{ override ? '本场单独设置' : '跟随游戏订阅' }} ·
-          {{ codeSummary(current) || '已关闭' }}</small
-        >
-        <template v-if="expanded">
-          <CodeOptions v-model="edit" />
-          <p v-if="!me?.prefs?.email && !me?.push" class="hint">
-            如需接收提醒，请在「我的订阅」开启浏览器或邮件通知。
-          </p>
-          <p v-if="edit.calendar && !me?.calendar" class="hint">请在「我的订阅」生成私人日历链接。</p>
-          <div class="actions">
-            <button v-if="override" :disabled="busy" class="link" @click="commit(true)">
-              恢复游戏设置</button
-            ><button class="primary" :disabled="busy" @click="commit()">保存本场设置</button>
-          </div>
-        </template>
+        <small v-if="current">
+          {{ override ? '本场单独设置' : '跟随游戏订阅' }} · {{ codeSummary(current) || '已关闭' }}
+        </small>
         <button v-if="me?.id" class="link more-codes" @click="go('/subscriptions')">
           管理通知渠道 <ChevronRight />
         </button>
@@ -196,45 +170,101 @@ function mark(id: string) {
   border-block: 1px solid var(--line);
 }
 .code-card.panel {
-  padding: 19px 22px;
-  margin: 0 0 18px;
-}
-.code-title {
-  justify-content: flex-start;
-  text-align: left;
-  font-size: 15px;
-  font-weight: 650;
-  gap: 11px;
+  padding: 0 22px;
+  margin: 0;
   min-width: 0;
 }
+.feature-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--r) var(--r) 0 0;
+  margin: -1px -23px 0;
+  padding: 22px 23px;
+  color: white;
+  background: #192446;
+}
+.art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+  opacity: 0.82;
+  mask-image: linear-gradient(100deg, #0001 8%, #0004 30%, #000d 54%, #0002 83%);
+}
+.identity,
+.expiry strong {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.tracking,
+.expiry span {
+  font-size: 13px;
+  color: #ebeeff;
+  margin-top: 4px;
+}
+.tracking {
+  font-variant-numeric: tabular-nums;
+}
+.expiry {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.expiry strong {
+  font-size: 19px;
+  justify-content: flex-end;
+  gap: 7px;
+  color: #ffdaaa;
+}
+.expiry span {
+  display: block;
+}
+.batch {
+  min-height: 47px;
+}
+.batch b {
+  font-weight: 560;
+  color: var(--text);
+}
+.batch button {
+  font-size: 13px;
+}
+.batch svg {
+  width: 16px;
+}
+.code-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+  font-size: 13px;
+}
+.source {
+  color: var(--muted);
+  gap: 4px;
+  min-height: 34px;
+}
+.source svg,
+.code-foot .link svg {
+  height: 16px;
+  width: 16px;
+}
+.source svg:first-child {
+  color: var(--good);
+}
 .fresh {
-  margin-right: 7px;
+  margin-right: 6px;
   vertical-align: 2px;
-}
-.title-lock {
-  white-space: nowrap;
-}
-@media (min-width: 760px) {
-  .grouped {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 12px;
-    margin-top: 16px;
-  }
-  .grouped .code-entry {
-    background: var(--soft);
-    border-radius: 13px;
-    border: 1px solid var(--line);
-    padding: 15px 16px 12px;
-    align-content: space-between;
-  }
-  .grouped .gift {
-    flex-basis: 100%;
-    overflow-wrap: anywhere;
-  }
-  .grouped .tools {
-    justify-content: space-between;
-  }
 }
 .code-card h3 {
   margin: 0;
@@ -256,6 +286,10 @@ function mark(id: string) {
 .gift {
   flex: 1;
   min-width: 140px;
+  overflow-wrap: anywhere;
+}
+.panel .gift b {
+  font-size: 19px;
 }
 .gift b {
   font:
@@ -267,26 +301,33 @@ function mark(id: string) {
 }
 .used b {
   color: var(--muted);
-  text-decoration: line-through;
+  font-weight: 500;
 }
 .tools {
-  flex: auto;
+  flex: 0 1 auto;
   justify-content: flex-end;
 }
 .tools button {
-  font-size: 12.5px;
-  min-height: 34px;
+  font-size: 13px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.tools .primary,
+.tools .outline {
+  min-width: 85px;
+  padding: 0 10px;
 }
 .tools svg {
   width: 15px;
   height: 15px;
 }
 .tools .mark {
-  color: var(--muted);
+  min-width: 95px;
+  color: var(--text);
   gap: 4px;
 }
 .mark[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--good);
 }
 .more-codes {
   margin-top: 12px;
@@ -302,23 +343,68 @@ function mark(id: string) {
 .proof a {
   color: var(--accent);
 }
-@media (max-width: 560px) {
-  .code-title span {
-    flex: 1;
+@media (max-width: 940px) {
+  .panel .gift b {
+    font-size: 16px;
   }
-  .panel .bar > .tag {
-    display: none;
+  .feature-head {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 600px) {
+  .code-card.panel {
+    padding: 0 15px;
+  }
+  .feature-head {
+    margin: -1px -16px 0;
+    padding: 17px 16px;
+    display: block;
+  }
+  .art {
+    mask-image: linear-gradient(90deg, #0001 15%, #0004 54%, #0009);
+  }
+  .identity {
+    gap: 9px;
+  }
+  .identity h2 {
+    font-size: 16px;
+  }
+  .identity .icon {
+    height: 36px;
+    width: 36px;
+  }
+  .expiry {
+    text-align: left;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    gap: 4px 10px;
+  }
+  .expiry strong {
+    font-size: 15px;
+  }
+  .expiry span,
+  .tracking {
+    font-size: 12px;
+    margin: 0;
+  }
+  .code-entry {
+    gap: 8px;
   }
   .tools {
     width: 100%;
     justify-content: space-between;
   }
-  .code-card.panel {
-    padding: 16px;
+  .tools .primary,
+  .tools .outline {
+    min-width: 112px;
   }
-  .code-title {
-    flex: 1;
-    font-size: 14px;
+  .batch,
+  .code-foot,
+  .batch button,
+  .source {
+    font-size: 12px;
   }
 }
 </style>

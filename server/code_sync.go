@@ -193,7 +193,7 @@ func (a *App) codeList(w http.ResponseWriter, r *http.Request) {
 		}
 		s, _ := a.codeStatus(list[0].Game)
 		list[0].Checked = s.Success
-		respond(w, list[0])
+		respond(w, list[0].publicAt(now()))
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
@@ -260,7 +260,7 @@ func (a *App) markCode(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var found int
-	err := a.db.QueryRow(`SELECT 1 FROM code_drops d,json_each(d.body,'$.codes') c WHERE json_extract(c.value,'$.id')=? LIMIT 1`, id).Scan(&found)
+	err := a.db.QueryRow(`SELECT 1 FROM code_drops d,json_each(d.body,'$.codes') c WHERE json_extract(c.value,'$.id')=? AND coalesce(json_extract(c.value,'$.released'),0)<=? LIMIT 1`, id, now()).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return

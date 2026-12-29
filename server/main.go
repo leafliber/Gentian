@@ -207,6 +207,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/games", a.listGames)
 	mux.HandleFunc("GET /api/v1/games/{game}/art/{slot}", a.serveArt)
 	mux.HandleFunc("GET /api/v1/events", a.listEvents)
+	mux.HandleFunc("GET /api/v1/changes", a.recentChanges)
 	mux.HandleFunc("GET /api/v1/events/{id}", a.detail)
 	mux.HandleFunc("GET /api/v1/admin/status", a.status)
 	a.managementRoutes(mux)
@@ -218,13 +219,16 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/sync", func(w http.ResponseWriter, r *http.Request) { notify(a.wake); respond(w, true) })
 	a.authRoutes(mux)
 	a.subscriptionRoutes(mux)
+	a.taskRoutes(mux)
+	a.assistantRoutes(mux)
 	a.codeRoutes(mux)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	root, _ := fs.Sub(assets, "static")
 	files := http.FileServerFS(root)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/admin", "/admin/", "/", "/calendar", "/games", "/subscriptions":
+		case "/admin", "/admin/", "/", "/calendar", "/codes", "/games", "/subscriptions",
+			"/subscriptions/tasks", "/subscriptions/ai", "/subscriptions/confirm", "/skills/gentian", "/oauth/authorize", "/subscriptions/new", "/subscriptions/calendar", "/subscriptions/login":
 			r.URL.Path = "/"
 		}
 		if strings.HasPrefix(r.URL.Path, "/admin/") {
@@ -247,7 +251,13 @@ func (a *App) handler() http.Handler {
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
-			if r.Header.Get("Origin") != a.origin || r.Header.Get("X-Gentian") != "1" {
+			remote := r.URL.Path == "/mcp" || r.URL.Path == "/oauth/register" || r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/revoke"
+			if remote {
+				if origin := r.Header.Get("Origin"); origin != "" && origin != a.origin {
+					fail(w, 403, "Invalid origin")
+					return
+				}
+			} else if r.Header.Get("Origin") != a.origin || r.Header.Get("X-Gentian") != "1" {
 				fail(w, 403, "请从本站操作，检查 PUBLIC_URL")
 				return
 			}
@@ -381,6 +391,7 @@ func main() {
 			workers.Go(func() { a.parseLoop(ctx) })
 		}
 		workers.Go(func() { a.reviewLoop(ctx) })
+		workers.Go(func() { a.cycleLoop(ctx) })
 		workers.Go(func() { a.deliverLoop(ctx) })
 	})
 	server := &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: gate.wrap(a.handler()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}

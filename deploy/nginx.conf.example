@@ -22,7 +22,8 @@ server {
     proxy_set_header Forwarded "";
     gzip on;
     gzip_types application/json application/javascript text/css;
-    location ^~ /cal/ {
+    # Keep private calendars, OAuth state and subscription previews out of logs.
+    location ~ ^/(?:cal/|oauth/|mcp$|subscriptions/confirm$|api/v1/me/(?:drafts|assistants)/) {
         access_log off;
         error_log /dev/null;
         proxy_cache off;

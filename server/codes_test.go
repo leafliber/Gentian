@@ -133,7 +133,9 @@ func TestOfficialPostsAndDeadline(t *testing.T) {
 func TestCodeNotificationsAndMarks(t *testing.T) {
 	t.Setenv("SMTP_HOST", "smtp.example.org")
 	a := testApp(t)
-	at := now()
+	// Delivery has a simulated clock. Keep all three batches (through +108s)
+	// in the past for the HTTP handlers, which use the real wall clock.
+	at := now() - 120
 	ctx := context.Background()
 	for id, mode := range map[string]string{"first": "first", "each": "each", "marked": "each", "pause": "each", "cancel": "each", "legacy": "off"} {
 		p := Prefs{Games: map[string]Rule{"ys": {Types: []string{"live"}}}, Email: true}

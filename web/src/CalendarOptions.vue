@@ -11,7 +11,7 @@ const modes: { id: CalendarMode; label: string }[] = [
 function update(part: Partial<Prefs>) {
   run(async () => {
     await savePrefs({ ...prefs(), ...part })
-    toast('已保存日历设置，原链接继续有效')
+    toast(me.value?.calendar ? '已保存设置，原地址继续有效' : '已保存日历设置')
   })
 }
 </script>
@@ -34,10 +34,21 @@ function update(part: Partial<Prefs>) {
       {
         full: '活动显示为完整时段，只有结束时间时显示截止节点。',
         both: '长活动分成两个节点，不占满整个月历。只收录时间明确的节点。',
-        start: '没有明确开启时刻的活动将被跳过。',
-        end: '没有截止时刻的版本更新、直播等日程将被跳过。',
+        start: '没有开始日期的日程将被跳过。',
+        end: '没有截止日期的版本更新、直播等日程将被跳过。',
       }[me.prefs.calendarMode || 'full']
     }}</small>
+    <label class="setting"
+      ><span>周期任务<small>加入未来 14 天的日常和周常</small></span
+      ><input
+        type="checkbox"
+        class="switch"
+        :disabled="busy"
+        :checked="!!me.prefs.routine?.calendar"
+        @click.prevent="
+          update({ routine: { ...me?.prefs.routine, calendar: !me?.prefs.routine?.calendar } })
+        "
+    /></label>
     <label class="setting">
       <span>日历内提醒<small>沿用各游戏的提前时间，实际提醒由日历应用决定。</small></span>
       <input

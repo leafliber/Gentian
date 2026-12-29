@@ -7,6 +7,9 @@
   font-variant-numeric: tabular-nums;
   scroll-margin-top: 15px;
 }
+[data-type='code'] {
+  --color: var(--accent);
+}
 [data-type='event'] {
   --color: light-dark(#078674, #5cd8bd);
 }
@@ -35,6 +38,7 @@
   align-items: center;
 }
 .time-tools {
+  margin-top: 16px;
   gap: 14px;
 }
 .time-nav {
@@ -135,10 +139,7 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.time-game {
-  --select-height: 35px;
-  min-width: 124px;
-}
+
 .time-panel {
   position: relative;
 }
@@ -328,6 +329,9 @@
   color: var(--muted);
   font-style: normal;
 }
+.time-alert:empty {
+  display: none;
+}
 .time-alert {
   position: absolute;
   left: calc(var(--side) - 40px);
@@ -337,14 +341,6 @@
   height: 34px;
   width: 34px;
   color: var(--muted);
-}
-.time-alert svg {
-  width: 16px;
-}
-.time-alert.chosen,
-.time-alert:hover {
-  color: var(--accent);
-  background: var(--tint);
 }
 .cancelled .time-summary {
   text-decoration: line-through;

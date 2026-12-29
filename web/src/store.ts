@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import {
   api,
+  RequestError,
   errMessage,
   labels,
   type Prefs,
@@ -12,9 +13,8 @@ import {
   type CodeDrop,
 } from './api'
 
-import { hasCodeRule } from './codes'
+import { follows, showDrop, hasCompletion, setCompletion } from './personal'
 export const drops = ref<CodeDrop[]>([])
-export const pendingCodeSettings = ref('')
 const guestMarkKey = 'gentian.codeMarks'
 function readGuestMarks(): Record<string, boolean> {
   try {
@@ -30,22 +30,30 @@ export function markGuestCode(id: string, done: boolean) {
   else delete guestCodeMarks.value[id]
   try {
     localStorage.setItem(guestMarkKey, JSON.stringify(guestCodeMarks.value))
-    toast(done ? '已在此设备标记为已兑换' : '已撤销标记')
+    toast(
+      done ? '已在此设备标记为已兑换' : '已撤销标记',
+      done
+        ? () => {
+            if (!me.value?.id && guestCodeMarks.value[id]) markGuestCode(id, false)
+          }
+        : undefined,
+    )
   } catch {
     toast('浏览器限制存储，标记仅本次浏览有效')
   }
 }
 export const games = ref<Game[]>([])
 export const items = ref<Item[]>([])
+export const latestVersion = (id: string) =>
+  items.value.filter((e) => e.game === id && e.kind === 'version' && !e.cancelled && !e.tentative).at(-1)
 export const me = ref<User>()
 export const alertText = ref('')
-export const pending = ref(false)
 export const busy = ref(false)
 export const error = ref('')
-export const modal = ref<'detail' | 'setup' | 'login' | 'calendar' | 'codes' | 'remove' | ''>('')
+export const modal = ref<'detail' | ''>('')
 export const tab = ref('manage')
 export const page = ref(location.pathname)
-export const selected = ref<string[]>([])
+export const routeSearch = ref(location.search)
 export const kinds = Object.keys(labels) as Kind[]
 export function choicesFor<K extends string>(labels: Record<K, string>, all: string) {
   return [
@@ -75,36 +83,45 @@ export const gameChoices = computed(() => [
   { label: '全部游戏', value: '' },
   ...games.value.map((g) => ({ value: g.id, label: g.name, image: logo(g.id) })),
 ])
-export const match = (ev: Item) => {
-  const p = me.value?.prefs
-  if (!p) return false
-  if (ev.kind === 'code') return hasCodeRule(p.dropRules?.[ev.id] ?? p.games[ev.game]?.codes)
-  for (const id of [ev.id, ...(ev.aliases ?? [])])
-    if (p.overrides[id] !== undefined) return p.overrides[id]
-  return p.games[ev.game]?.types.includes(ev.kind) ?? false
+export const match = (ev: Item) => !!me.value?.id && follows(ev, me.value.prefs)
+export const subscribedGames = computed(() =>
+  games.value.filter((g) => !me.value?.id || !!me.value.prefs.games[g.id]),
+)
+export const personalDrops = computed(() =>
+  drops.value.filter((d) => showDrop(d, me.value?.id ? me.value.prefs : undefined)),
+)
+export const marks = computed(() => (me.value?.id ? (me.value.codeMarks ?? {}) : guestCodeMarks.value))
+export function completed(ev: Item) {
+  if (ev.kind === 'code') {
+    const codes = drops.value.find((d) => d.id === (ev.drop || ev.id))?.codes.filter((c) => !c.revoked)
+    return !!codes?.length && codes.every((c) => marks.value[c.id])
+  }
+  return hasCompletion(ev, me.value?.prefs)
 }
-export const completed = (ev: Item) =>
-  ev.kind === 'code'
-    ? !!drops.value
-        .find((d) => d.id === ev.id)
-        ?.codes.every((c) => c.revoked || me.value?.codeMarks?.[c.id])
-    : [ev.id, ...(ev.aliases ?? [])].some((id) => !!me.value?.prefs.completed?.[id])
-export const scope = ref<'all' | 'mine' | 'todo' | 'done'>('all')
-export function inScope(ev: Item) {
-  if (!me.value?.id || scope.value === 'all') return true
-  if (scope.value === 'done') return completed(ev)
-  return match(ev) && (scope.value === 'mine' || !completed(ev))
-}
+export const reminders = ref('')
+export const completing = ref('')
 export function toggleCompleted(ev: Item) {
+  const uid = me.value?.id
+  if (!uid || ev.kind === 'code') return
   run(async () => {
-    const p = prefs()
-    p.completed ??= {}
-    const done = !completed(ev)
-    for (const id of ev.aliases ?? []) delete p.completed[id]
-    if (done) p.completed[ev.id] = true
-    else delete p.completed[ev.id]
-    await savePrefs(p)
-    toast(done ? '已完成，此项不再发送提醒' : '已撤销完成标记')
+    completing.value = ev.id
+    try {
+      const p = prefs()
+      const done = !completed(ev)
+      setCompletion(ev, p, done)
+      await savePrefs(p)
+      if (me.value?.id !== uid) return
+      toast(
+        done ? '已完成，仅停止这项提醒' : '已撤销完成，恢复原提醒设置',
+        done
+          ? () => {
+              if (uid === me.value?.id && completed(ev)) toggleCompleted(ev)
+            }
+          : undefined,
+      )
+    } finally {
+      completing.value = ''
+    }
   })
 }
 export function fallback(evt: Event, id: string) {
@@ -112,14 +129,33 @@ export function fallback(evt: Event, id: string) {
   if (!img.getAttribute('src')?.startsWith('/')) img.src = cover(id)
 }
 let timer: number
-export function toast(msg: string) {
+export const undoAction = ref<(() => void) | undefined>()
+export function toast(msg: string, undo?: () => void) {
   clearTimeout(timer)
   alertText.value = msg
-  timer = window.setTimeout(() => (alertText.value = ''), 3600)
+  undoAction.value = undo
+  timer = window.setTimeout(
+    () => {
+      alertText.value = ''
+      undoAction.value = undefined
+    },
+    undo ? 6000 : 3600,
+  )
 }
-export function go(route: string) {
-  if (page.value !== route || location.search) history.pushState(null, '', route)
-  page.value = route
+export function undoToast() {
+  if (busy.value) return
+  const fn = undoAction.value
+  alertText.value = ''
+  undoAction.value = undefined
+  fn?.()
+}
+export function go(route: string, replace = false) {
+  if (location.pathname + location.search !== route) {
+    if (replace) history.replaceState(null, '', route)
+    else history.pushState(null, '', route)
+  }
+  page.value = location.pathname
+  routeSearch.value = location.search
   tab.value = 'manage'
   modal.value = ''
   error.value = ''
@@ -134,15 +170,20 @@ export async function loadMe() {
   data.keys ??= []
   me.value = data
 }
-export async function savePrefs(prefs: Prefs) {
-  if (!me.value?.id) throw new Error('请先登录')
+export async function savePrefs(prefs: Prefs, ensureCalendar = false) {
+  const account = me.value
+  if (!account?.id) throw new Error('请先登录')
   try {
-    await api('me/subscriptions', 'PUT', { prefs, revision: me.value.revision })
+    const result = await api<{ revision: number; calendar: string }>('me/subscriptions', 'PUT', {
+      prefs,
+      revision: account.revision,
+      ensureCalendar,
+    })
+    Object.assign(account, result, { prefs })
   } catch (e) {
-    await loadMe()
+    if (e instanceof RequestError && [401, 409].includes(e.status)) await loadMe()
     throw e
   }
-  await loadMe()
 }
 export async function run(task: () => Promise<void>) {
   if (busy.value) return
@@ -157,59 +198,65 @@ export async function run(task: () => Promise<void>) {
   }
 }
 export const prefs = (): Prefs => JSON.parse(JSON.stringify(me.value?.prefs))
-export const authMode = ref<'login' | 'bind' | 'add'>('login')
-let success: () => void = () => {}
-let returning: typeof modal.value = ''
-export const loginTitle = ref('')
-export const loginHint = ref('')
-export function signIn(
-  title = '登录 Gentian',
-  next = () => toast('已登录'),
-  mode: typeof authMode.value = 'login',
-  hint = '',
-) {
-  loginHint.value = hint
-  authMode.value = mode
-  loginTitle.value = title
-  success = next
-  returning = modal.value
-  modal.value = 'login'
-  error.value = ''
-}
 export function closeModal() {
   if (busy.value) return
   error.value = ''
-  modal.value = modal.value === 'login' ? returning : ''
+  modal.value = ''
 }
-export async function authenticated() {
-  await loadMe()
-  modal.value = returning
-  error.value = ''
-  success()
+
+export function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 }
+
+function withTimeout<T>(request: Promise<T>, ms: number, message: string) {
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error(message)), ms)
+  })
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
+}
+
+export async function allowPush() {
+  if (!pushSupported()) throw new Error('当前浏览器不支持推送，请检查 HTTPS 或系统权限')
+  if (Notification.permission === 'granted') return
+  const permission = await withTimeout(
+    Notification.requestPermission(),
+    30000,
+    '等待浏览器授权超时，请重试或改用其他方式',
+  )
+  if (permission !== 'granted') throw new Error('请在浏览器的网站设置中允许通知')
+}
+
+async function deviceSubscription(vapid: string) {
+  await navigator.serviceWorker.register('/sw.js')
+  const reg = await navigator.serviceWorker.ready
+  return (
+    (await reg.pushManager.getSubscription()) ||
+    reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapid })
+  )
+}
+
 export async function pushToggle(on: boolean) {
+  const account = me.value
+  if (!account?.id) throw new Error('请先登录')
   if (!on) {
     await api('me/push', 'DELETE')
   } else {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
-      throw new Error('当前浏览器不支持推送，请检查 HTTPS 或系统权限')
-    const permission = await Notification.requestPermission()
-    if (permission !== 'granted') throw new Error('请在浏览器的网站设置中允许通知')
-    await navigator.serviceWorker.register('/sw.js')
-    const reg = await navigator.serviceWorker.ready
-    const sub =
-      (await reg.pushManager.getSubscription()) ||
-      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: me.value!.vapid }))
+    await allowPush()
+    // ServiceWorker.ready can wait forever. Keep the server write outside the race.
+    const sub = await withTimeout(
+      deviceSubscription(account.vapid),
+      15000,
+      '连接推送服务超时，请稍后重试',
+    )
     const { endpoint, keys } = sub.toJSON()
     await api('me/push', 'POST', { endpoint, keys })
   }
-  await loadMe()
+  account.push = on
 }
 export async function logout() {
   await api('auth/logout', 'POST')
   me.value = undefined
-  selected.value = []
-  scope.value = 'all'
   go('/')
   await loadMe()
   toast('已退出，此设备不再接收提醒')

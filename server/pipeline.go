@@ -269,6 +269,7 @@ func (a *App) listEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	result := []Event{}
+	var versions []string
 	for _, ev := range all {
 		if q.Get("game") != "" && q.Get("game") != ev.Game || q.Get("type") != "" && q.Get("type") != ev.Kind {
 			continue
@@ -280,7 +281,35 @@ func (a *App) listEvents(w http.ResponseWriter, r *http.Request) {
 		if q.Get("from") > end || q.Get("to") != "" && ev.when() > q.Get("to")+"T23:59:59+08:00" {
 			continue
 		}
-		result = append(result, ev)
+		if ev.Kind == "version" {
+			versions = append(versions, ev.Doc)
+		}
+		result = append(result, ev.forDisplay())
+	}
+	// The original headline often carries the version name missing from
+	// a generic maintenance entry. Read only matching titles in one query.
+	if len(versions) > 0 {
+		rows, err := a.db.Query(`SELECT id,json_extract(body,'$.Title') FROM docs WHERE id IN (SELECT value FROM json_each(?))`, pack(versions))
+		if internal(w, err) {
+			return
+		}
+		defer rows.Close()
+		titles := map[string]string{}
+		for rows.Next() {
+			var id, title string
+			if internal(w, rows.Scan(&id, &title)) {
+				return
+			}
+			titles[id] = title
+		}
+		if internal(w, rows.Err()) {
+			return
+		}
+		for i, ev := range result {
+			if ev.Kind == "version" {
+				result[i].SourceTitle = titles[ev.Doc]
+			}
+		}
 	}
 	respond(w, result)
 }
@@ -295,7 +324,7 @@ func (a *App) detail(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		d := ds[0]
+		d := ds[0].publicAt(now())
 		status, _ := a.codeStatus(d.Game)
 		d.Checked = status.Success
 		ev := d.deadline()
@@ -328,5 +357,8 @@ func (a *App) detail(w http.ResponseWriter, r *http.Request) {
 	if internal(w, a.db.QueryRow("SELECT body FROM docs WHERE id=?", evs[0].Doc).Scan(&raw)) || internal(w, json.Unmarshal([]byte(raw), &d)) {
 		return
 	}
-	respond(w, map[string]any{"event": evs[0], "title": d.Title, "text": d.Text, "images": d.Images})
+	if evs[0].Kind == "version" {
+		evs[0].SourceTitle = d.Title
+	}
+	respond(w, map[string]any{"event": evs[0].forDisplay(), "title": d.Title, "text": d.Text, "images": d.Images})
 }

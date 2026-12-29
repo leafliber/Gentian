@@ -11,6 +11,57 @@ import (
 
 var recruitmentSuffix = regexp.MustCompile(`(?:复刻)?(?:限时)?寻访(?:复刻)?(?:即将)?开启$`)
 
+var (
+	announcementAction = regexp.MustCompile(`((?:即将|现已|已经|今日|即日)?(?:正式)?)(?:开启|开始|开放|结束|截止)[！!。]*$`)
+	titleBoundary      = regexp.MustCompile(`[\s」】》”\]]$`)
+	scheduleCategory   = regexp.MustCompile(`(?:(?:复刻|限定|限时|特许|重构|角色|武器|活动){0,2}(?:寻访|申领|祈愿|跃迁|调频|唤取|卡池|招募)(?:复刻|[0-9]+)?|(?:限时)?(?:复刻|活动))$`)
+)
+
+// A single schedule appears at both its opening and its deadline. Strip
+// announcement verbs only at recognizable boundaries, after matching and
+// deduplication. Names such as 收容，从骰开始 and phases such as 常驻开放 survive.
+func scheduleTitle(kind, title string) string {
+	if kind != "event" && kind != "banner" {
+		return title
+	}
+	parts := strings.Split(title, " · ")
+	out := parts[:0]
+	for _, part := range parts {
+		action := announcementAction.FindStringSubmatch(part)
+		if action == nil {
+			out = append(out, part)
+			continue
+		}
+		prefix := strings.TrimSuffix(part, action[0])
+		head := strings.TrimSpace(prefix)
+		if head == "" {
+			continue
+		}
+		if at := scheduleCategory.FindStringIndex(head); at != nil {
+			if name := strings.TrimRight(head[:at[0]], " ·"); name != "" {
+				head = name + " · " + head[at[0]:]
+			}
+		} else if action[1] == "" && !titleBoundary.MatchString(prefix) {
+			head = part
+		}
+		out = append(out, head)
+	}
+	if len(out) == 0 {
+		return title
+	}
+	return strings.Join(out, " · ")
+}
+
+func (ev Event) forDisplay() Event {
+	if title := scheduleTitle(ev.Kind, ev.Title); title != ev.Title {
+		if ev.SourceTitle == "" {
+			ev.SourceTitle = ev.Title
+		}
+		ev.Title = title
+	}
+	return ev
+}
+
 func compactTitle(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPunct(r) || unicode.IsSpace(r) {

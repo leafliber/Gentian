@@ -1,7 +1,8 @@
 calendar.example.com {
 	encode zstd gzip
 	log
-	log_skip /cal/*
+	@private path /cal/* /oauth/* /mcp /subscriptions/confirm /api/v1/me/drafts/* /api/v1/me/assistants/*
+	log_skip @private
 	reverse_proxy gentian-web:8080
 
 	handle_errors {

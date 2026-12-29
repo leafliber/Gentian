@@ -153,6 +153,10 @@ func checkSuggestion(d Document, s suggestion, image bool) (Event, string) {
 		}
 	}
 	ev := Event{Title: cut(strings.TrimSpace(s.Title), 96), Kind: s.Kind, Summary: cut(s.Summary, 220), Evidence: s.Evidence, Method: "ai", Tentative: !inText}
+	// A brief must be traceable to the text, even if the date came from a poster.
+	if brief := strings.TrimSpace(s.Brief); len([]rune(brief)) >= 8 && len([]rune(brief)) <= 100 && !strings.Contains(brief, "://") && strings.Contains(d.Text, brief) {
+		ev.Brief = brief
+	}
 	for i, raw := range []string{s.Start, s.End} {
 		if raw == "" {
 			continue

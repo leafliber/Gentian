@@ -1,110 +1,728 @@
 <script setup lang="ts">
-import { codeSummary, hasCodeRule, hasCodes } from './codes'
-import CodeOptions from './CodeOptions.vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarPlus,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Gift,
+  ListChecks,
+  Radio,
+  Sparkles,
+  Swords,
+  UserRound,
+} from '@lucide/vue'
+import { taskCount, cycleReset, taskName } from './tasks'
+import { api, type Cycle, labels, errMessage, type Rule, type Kind, dateOnly } from './api'
+import { codeSummary, hasCodeRule, hasCodes, emptyCodes } from './codes'
+import {
+  allowPush,
+  busy,
+  cover,
+  defaultRule,
+  drops,
+  error,
+  games,
+  go,
+  items,
+  logo,
+  me,
+  name,
+  prefs,
+  pushToggle,
+  routeSearch,
+  run,
+  savePrefs,
+  shortName,
+  toast,
+} from './store'
+import {
+  calendarPage,
+  loginPage,
+  applyGameCodes,
+  applyRules,
+  hasCalendarItems,
+  validSelection,
+  setEventReminder,
+} from './setup'
 import SelectMenu from './SelectMenu.vue'
-import { computed } from 'vue'
-import { Check, ArrowLeft, ArrowRight, Monitor, Mail, CalendarPlus } from '@lucide/vue'
-import { labels } from './api'
-import { busy, me, games, name, logo, kinds } from './store'
-import { picks, rule, mail, push, cal, step, edit, resumed, submit } from './setup'
+import SubscriptionChannels from './SubscriptionChannels.vue'
+import SubscriptionPreview from './SubscriptionPreview.vue'
+import Login from './Login.vue'
+import CodeOptions from './CodeOptions.vue'
+import CalendarConnect from './CalendarConnect.vue'
+
+defineProps<{ now: number }>()
 const off = { value: 0, label: '不提醒' }
 const hour = { value: 60, label: '1 小时' }
 const starts = [off, { value: 15, label: '15 分钟' }, hour]
 const ends = [off, hour, { value: 1440, label: '1 天' }]
-const canSave = computed(
-  () => rule.value.types.length > 0 || (hasCodeRule(rule.value.codes) && picks.value.every(hasCodes)),
+const topics = [
+  { id: 'event', icon: CalendarDays, hint: '活动开启与截止' },
+  { id: 'banner', icon: Sparkles, hint: '角色与武器卡池' },
+  { id: 'version', icon: Swords, hint: '版本更新与维护' },
+  { id: 'live', icon: Radio, hint: '前瞻节目开播' },
+] as const
+const allTypes = topics.map((t) => t.id) as Kind[]
+
+const params = new URLSearchParams(routeSearch.value)
+const single = games.value.find((g) => g.id === params.get('game'))
+const codeGame = params.get('codes') === '1' && single && hasCodes(single.id) ? single.id : ''
+const reminder = items.value.find(
+  (e) => e.id === params.get('remind') && e.kind !== 'code' && !e.cancelled && !e.tentative,
 )
+const drop = drops.value.find((d) => d.id === params.get('drop'))
+const missing =
+  (params.has('codes') && !codeGame) ||
+  ['drop', 'remind', 'game'].filter((k) => params.has(k)).length > 1 ||
+  (params.has('drop') && !drop) ||
+  (params.has('remind') && !reminder) ||
+  (params.has('game') && !single)
+const preselect = reminder?.game || drop?.game || single?.id
+const picks = ref<string[]>(preselect ? [preselect] : [])
+const existing = computed(() => picks.value.filter((id) => me.value?.prefs.games[id]))
+const edit = !!single && existing.value.includes(single.id)
+const override = computed(() => drop && me.value?.prefs.dropRules?.[drop.id])
 const eligible = computed(() => picks.value.filter(hasCodes))
-const existing = computed(() => picks.value.filter((id) => me.value?.prefs?.games[id]).map(name))
+const rule = ref<Rule>(defaultRule())
+const taskCalendar = ref(!!me.value?.prefs.routine?.calendar)
+const catalog = ref<Cycle[]>([])
+const expandedTasks = ref(false)
+onMounted(async () => {
+  if (drop || reminder || codeGame) return
+  try {
+    catalog.value = await api<Cycle[]>('tasks')
+  } catch {
+    /* Base templates remain selectable. */
+  }
+})
+const cycles = computed(() =>
+  picks.value.length === 1
+    ? catalog.value
+        .filter((c) => c.game === picks.value[0])
+        .sort(
+          (a, b) =>
+            Number(a.id.startsWith('extra')) - Number(b.id.startsWith('extra')) || a.days - b.days,
+        )
+    : [],
+)
+const options = computed(() =>
+  cycles.value.length
+    ? cycles.value.map((c) => ({ id: c.id, title: c.title, hint: cycleReset(c) + ' · 北京时间' }))
+    : ['daily', 'weekly'].map((id) => ({ id, title: taskName(id), hint: '按各游戏的周期刷新' })),
+)
+function toggleTask(key: string) {
+  const tasks = (rule.value.tasks ??= {})
+  if (key in tasks) delete tasks[key]
+  else tasks[key] = ''
+  expandedTasks.value = true
+}
+let initialRule = ''
+function seedRule() {
+  const id = picks.value[0]
+  const base = picks.value.length === 1 && me.value?.prefs.games[id]
+  rule.value = base ? JSON.parse(JSON.stringify(base)) : defaultRule()
+  if (drop || codeGame)
+    rule.value = {
+      types: [],
+      before: 0,
+      last: 0,
+      codes: {
+        ...emptyCodes(),
+        ...(override.value ?? me.value?.prefs.games[id]?.codes ?? { mode: 'first' }),
+      },
+    }
+  rule.value.codes ??= emptyCodes()
+  initialRule = JSON.stringify(rule.value)
+}
+seedRule()
+expandedTasks.value = taskCount(rule.value) > 0
+const expandedCodes = ref(!!drop || hasCodeRule(rule.value.codes))
+const wantsCalendar = params.get('calendar') === '1'
+const mail = ref(!!me.value?.prefs.email)
+const push = ref(!!me.value?.push)
+const calendar = ref(wantsCalendar || !!me.value?.calendar)
+const alarms = ref(!!me.value?.prefs.calendarAlarms)
+const codeAlerts = computed(
+  () =>
+    !!eligible.value.length &&
+    !reminder &&
+    !!rule.value.codes &&
+    (rule.value.codes.mode !== 'off' || rule.value.codes.deadline),
+)
+const gameHasOtherContent = computed(() => {
+  const saved = me.value?.prefs.games[codeGame]
+  return !!saved && !!(saved.types.length || taskCount(saved))
+})
+const canSave = computed(
+  () =>
+    !!reminder ||
+    (drop
+      ? hasCodeRule(rule.value.codes) ||
+        !!override.value ||
+        hasCodeRule(me.value?.prefs.games[drop.game]?.codes)
+      : codeGame
+        ? hasCodeRule(rule.value.codes) ||
+          (gameHasOtherContent.value && hasCodeRule(me.value?.prefs.games[codeGame]?.codes))
+        : validSelection(picks.value, rule.value)),
+)
+const step = ref(reminder ? 3 : preselect ? 2 : 1)
+const auth = ref<'login' | 'bind'>()
+const saved = ref(false)
+const verifiedMessage = ref('')
+const stage = ref('')
+const deviceFailure = ref('')
+const title = ref<HTMLElement>()
+const loginRequired = computed(() => !me.value?.id || (mail.value && !me.value?.email))
+const loading = computed(() => !!stage.value)
+const steps = reminder
+  ? []
+  : [
+      ...(!drop && !edit && !codeGame ? [{ id: 1, label: '选择游戏' }] : []),
+      { id: 2, label: drop ? '本场设置' : '订阅内容' },
+      { id: 3, label: '接收方式' },
+    ]
+const canSync = computed(
+  () =>
+    !!reminder ||
+    (!drop && (rule.value.types.length > 0 || (!!taskCount(rule.value) && taskCalendar.value))) ||
+    (eligible.value.length > 0 && !!rule.value.codes?.calendar),
+)
+const nextLabel = computed(() => {
+  if (step.value === 1) return '选择订阅内容'
+  if (step.value === 2) return '设置接收方式'
+  if (!me.value?.id) return '登录并继续'
+  if (loginRequired.value) return '绑定邮箱'
+  if (edit) return '保存修改'
+  if (drop) return '保存本场设置'
+  return reminder ? '保存提醒' : '保存订阅'
+})
+const info = computed(() => {
+  if (step.value !== 1) return drop ? '仅本场生效' : ''
+  return picks.value.length ? '已选 ' + picks.value.length + ' 款' : '至少选择一款游戏'
+})
+const showBack = computed(() => step.value > (steps[0]?.id ?? 3))
+const heading = reminder
+  ? '设置单项提醒'
+  : drop || codeGame
+    ? '前瞻兑换码提醒'
+    : edit
+      ? '编辑订阅'
+      : '添加订阅'
+const warning = computed(() =>
+  !edit && !drop && !codeGame && !reminder && existing.value.length
+    ? '保存后会更新' + existing.value.map((id) => '「' + name(id) + '」').join('、') + '的原有规则。'
+    : '',
+)
+const pickLabel = computed(() => picks.value.map(shortName).join('、'))
+
+// History stores only the step. Draft choices and credentials never enter the URL.
+const flow = Date.now()
+let start = step.value
+function focusTitle() {
+  nextTick(() => {
+    title.value?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0 })
+  })
+}
+function toStep(target: number) {
+  if (busy.value || target === step.value) return
+  auth.value = undefined
+  if (target > step.value) {
+    history.pushState({ flow, step: target }, '')
+  } else if (target >= start && history.state?.flow === flow) {
+    history.go(target - step.value)
+    return
+  } else {
+    start = target
+    history.replaceState({ flow, step: target }, '')
+  }
+  step.value = target
+}
+function restore(event: PopStateEvent) {
+  if (event.state?.flow !== flow) return
+  if (saved.value) {
+    go('/subscriptions', true)
+    return
+  }
+  auth.value = undefined
+  const target = event.state.step
+  if ((target > 1 && !picks.value.length) || (target > 2 && !canSave.value)) return
+  step.value = target
+}
+onMounted(() => {
+  history.replaceState({ flow, step: start }, '')
+  window.addEventListener('popstate', restore)
+  focusTitle()
+})
+onUnmounted(() => window.removeEventListener('popstate', restore))
+watch([step, auth, saved], () => {
+  error.value = ''
+  focusTitle()
+})
+watch(step, () => {
+  verifiedMessage.value = ''
+})
+watch(picks, () => {
+  // Changing the selection after going back must preserve custom timing and types.
+  if (picks.value.length && JSON.stringify(rule.value) !== initialRule) {
+    // Named tasks and per-game times cannot be copied to an unrelated title.
+    const tasks = { ...(picks.value.length === 1 ? me.value?.prefs.games[picks.value[0]]?.tasks : {}) }
+    for (const key of ['daily', 'weekly']) {
+      if (rule.value.tasks?.[key] !== undefined) tasks[key] ??= ''
+    }
+    rule.value.tasks = tasks
+    return
+  }
+  seedRule()
+  expandedTasks.value = taskCount(rule.value) > 0
+  expandedCodes.value = hasCodeRule(rule.value.codes)
+})
+watch(
+  () => rule.value.codes?.calendar,
+  (on) => {
+    if (on) calendar.value = true
+  },
+)
+function verified() {
+  if (auth.value === 'login') {
+    mail.value ||= !!me.value?.prefs.email
+    push.value ||= !!me.value?.push
+    calendar.value ||= !!me.value?.calendar
+    alarms.value ||= !!me.value?.prefs.calendarAlarms
+    taskCalendar.value ||= !!me.value?.prefs.routine?.calendar
+    if (step.value === 1 && JSON.stringify(rule.value) === initialRule) {
+      seedRule()
+      expandedTasks.value = taskCount(rule.value) > 0
+    } else if (picks.value.length === 1 && !drop && !codeGame) {
+      const existing = me.value?.prefs.games[picks.value[0]]?.tasks
+      if (existing) rule.value.tasks = { ...rule.value.tasks, ...existing }
+    }
+  }
+  auth.value = undefined
+  verifiedMessage.value = '验证成功，已保留当前选择。'
+}
+function openLogin() {
+  if (!picks.value.length) go(loginPage)
+  else auth.value = 'login'
+}
+function showMine() {
+  go(drop || codeGame ? '/codes' : '/calendar')
+}
+function requestPush() {
+  stage.value = '等待通知授权…'
+  run(async () => {
+    await allowPush()
+    push.value = true
+  }).finally(() => {
+    stage.value = ''
+  })
+}
+async function syncPush() {
+  if (push.value === !!me.value?.push) return
+  stage.value = push.value ? '正在开启推送…' : '正在关闭推送…'
+  try {
+    await pushToggle(push.value)
+    deviceFailure.value = ''
+  } catch (e) {
+    deviceFailure.value = errMessage(e)
+  } finally {
+    stage.value = ''
+  }
+}
+function submit(reset = false) {
+  if (busy.value || (!reset && !canSave.value)) return
+  if (loginRequired.value && !reset) {
+    auth.value = me.value?.id ? 'bind' : 'login'
+    return
+  }
+  stage.value = '正在保存…'
+  run(async () => {
+    const p = prefs()
+    if (reset && drop) {
+      delete p.dropRules?.[drop.id]
+      await savePrefs(p)
+      go('/subscriptions')
+      toast('已恢复游戏设置')
+      return
+    }
+    if (drop) {
+      p.dropRules ??= {}
+      p.dropRules[drop.id] = { ...rule.value.codes! }
+    } else if (codeGame) applyGameCodes(p, codeGame, rule.value.codes!)
+    else if (reminder) setEventReminder(p, reminder, true)
+    else {
+      applyRules(p, picks.value, rule.value)
+      if (taskCount(rule.value)) p.routine = { ...p.routine, calendar: taskCalendar.value }
+    }
+    if (canSync.value && calendar.value) p.calendarAlarms = alarms.value
+    p.email = mail.value
+    await savePrefs(p, !!canSync.value && calendar.value && !me.value?.calendar)
+    await syncPush()
+    saved.value = true
+  }).finally(() => {
+    stage.value = ''
+  })
+}
+function next() {
+  if (step.value < 3) toStep(step.value + 1)
+  else submit()
+}
 </script>
 <template>
-  <h2>{{ edit ? name(edit) + ' · 编辑订阅' : '添加订阅' }}</h2>
-  <div class="steps">
-    <span v-for="(s, i) in ['选择游戏', '订阅内容', '提醒方式']" :class="{ active: step > i }"
-      ><i>{{ i + 1 }}</i
-      >{{ s }}</span
-    >
-  </div>
-  <div v-if="step === 1">
-    <h3>选择想关注的游戏</h3>
-    <p>可多选，之后可以为各款游戏单独设置。</p>
-    <label class="setting pick" v-for="g in games" :class="{ checked: picks.includes(g.id) }"
-      ><img class="icon" :src="logo(g.id)" alt="" /><span
-        >{{ g.name }}<small>{{ g.studio }} · {{ g.region }}</small></span
-      ><input type="checkbox" v-model="picks" :value="g.id"
-    /></label>
-  </div>
-  <div v-else-if="step === 2">
-    <h3>想关注哪些内容？</h3>
-    <p>{{ picks.map(name).join('、') }}</p>
-    <div class="choices">
-      <label
-        v-for="k in kinds.filter((k) => k !== 'code')"
-        class="pick"
-        :class="{ checked: rule.types.includes(k) }"
-        ><input type="checkbox" v-model="rule.types" :value="k" />{{ labels[k] }}</label
-      >
-    </div>
-    <template v-if="rule.types.length">
-      <h3>何时提醒</h3>
-      <div class="fields two">
-        <div class="reminder-field">
-          开始前<SelectMenu label="开始前" v-model="rule.before" :options="starts" />
-        </div>
-        <div class="reminder-field">
-          结束前<SelectMenu label="结束前" v-model="rule.last" :options="ends" />
-        </div>
+  <section v-if="missing || !games.length" class="panel empty">
+    <h1>暂时找不到要订阅的内容</h1>
+    <p>这个日程可能已取消，或游戏列表尚未更新。</p>
+    <button class="outline" @click="go('/games')">查看游戏库</button>
+  </section>
+  <section v-else-if="saved" class="finish panel">
+    <div class="finish-head">
+      <CheckCircle2 />
+      <div>
+        <h1 ref="title" tabindex="-1">
+          {{ reminder ? '提醒已保存' : edit ? '订阅已更新' : '订阅已保存' }}
+        </h1>
+        <p>
+          {{
+            reminder?.title || (drop ? name(drop.game) + ' · ' + drop.version + ' 版本前瞻' : pickLabel)
+          }}
+        </p>
       </div>
-      <p class="hint">只有官方时间明确时才会安排提醒。</p></template
-    >
-    <template v-if="eligible.length && rule.codes">
-      <CodeOptions v-model="rule.codes" />
-      <small>适用于 {{ eligible.map(name).join('、') }}，可单独订阅兑换码。</small>
-      <p class="hint" v-if="eligible.length !== picks.length && !rule.types.length">
-        所选游戏中有尚未支持兑换码的游戏，请至少选择一种日程。
-      </p>
-    </template>
-  </div>
-  <div v-else>
-    <p v-if="resumed" class="success">已登录，已保留你的选择</p>
-    <h3>{{ picks.map(name).join('、') }}</h3>
-    <p v-if="rule.types.length">{{ rule.types.map((t) => labels[t]).join('、') }}</p>
-    <p v-if="hasCodeRule(rule.codes) && eligible.length">
-      前瞻兑换码 · {{ codeSummary(rule.codes) }}（{{ eligible.map(name).join('、') }}）
+    </div>
+    <p v-if="!deviceFailure && me?.notificationsPaused">
+      账号的主动通知已暂停。仍可在站内或私人日历查看日程。
     </p>
-    <p v-if="existing.length && !edit" class="hint">保存将更新 {{ existing.join('、') }} 的订阅规则。</p>
-    <label class="setting"
-      ><Monitor /><span>浏览器通知<small>当前设备</small></span
-      ><input class="switch" type="checkbox" v-model="push"
-    /></label>
-    <label class="setting"
-      ><Mail /><span
-        >邮件通知<small>{{ !me?.smtp ? '尚未启用邮件服务' : me.email || '需绑定邮箱' }}</small></span
-      ><input type="checkbox" class="switch" v-model="mail" :disabled="!me?.smtp"
-    /></label>
-    <label class="setting"
-      ><CalendarPlus /><span
-        >私人日历<small>{{
-          me?.calendar ? '已开启，可在订阅管理中撤销' : '生成可持续更新的订阅链接'
-        }}</small></span
-      ><input type="checkbox" class="switch" v-model="cal" :disabled="!!me?.calendar"
-    /></label>
-    <p class="hint">已开启的通知渠道也会接收日程变更，可在订阅管理中单独关闭。</p>
-  </div>
-  <div class="actions">
-    <button v-if="step > 1 && (!edit || step === 3)" class="outline" :disabled="busy" @click="step--">
-      <ArrowLeft />上一步
+    <p v-else-if="!deviceFailure && (me?.push || (me?.prefs.email && me?.smtp))">
+      已开启{{
+        [me?.push ? '浏览器通知' : '', me?.prefs.email && me.smtp ? '邮件通知' : '']
+          .filter(Boolean)
+          .join('和')
+      }}。可在「我的订阅」更改接收方式。
+    </p>
+    <p v-else-if="!deviceFailure">
+      你可以在「日历」里查看订阅。需要主动提醒时，可在「我的订阅」中开启通知。
+    </p>
+    <div v-if="deviceFailure" class="error" role="alert">
+      浏览器通知{{ push ? '开启' : '关闭' }}失败。{{ deviceFailure }}
+      <button class="link" :disabled="busy" @click="run(syncPush)">
+        <span v-if="busy" class="spinner" />{{ stage || '重新尝试' }}
+      </button>
+    </div>
+    <div v-if="me?.calendar && canSync" class="finish-calendar">
+      <CalendarConnect />
+      <button class="link adjust" @click="go(calendarPage)">日历显示与提醒设置<ArrowRight /></button>
+    </div>
+    <button v-else-if="me && hasCalendarItems(me.prefs)" class="outline" @click="go(calendarPage)">
+      <CalendarPlus />订阅到日历
     </button>
-    <button
-      v-if="step < 3"
-      class="primary"
-      :disabled="!picks.length || (step === 2 && !canSave)"
-      @click="step++"
-    >
-      下一步<ArrowRight />
-    </button>
-    <button v-else class="primary" :disabled="busy" @click="submit">
-      <Check />{{ !me?.id ? '登录后保存' : mail && !me.email ? '绑定邮箱后保存' : '保存订阅' }}
-    </button>
+    <p v-if="taskCount(rule)">
+      <button class="link" @click="go('/subscriptions/tasks')">
+        设置周期提醒与查看进度 <ArrowRight />
+      </button>
+    </p>
+    <div class="bar finish-actions">
+      <button class="quiet" @click="go('/subscriptions')">管理订阅</button>
+      <button :class="me?.calendar && canSync ? 'outline' : 'primary'" @click="showMine">
+        {{ drop || codeGame ? '返回兑换码' : '查看我的日程' }}<ArrowRight />
+      </button>
+    </div>
+  </section>
+  <div v-else class="wizard">
+    <header class="wizard-header">
+      <div class="bar">
+        <h1 tabindex="-1" ref="title">
+          {{ heading
+          }}<span class="sr-only">{{
+            auth ? '账号验证' : steps.find((item) => item.id === step)?.label
+          }}</span>
+        </h1>
+        <button v-if="!me?.id && !auth" class="link" :disabled="busy" @click="openLogin">
+          <UserRound />{{ picks.length ? '登录' : '登录查看已有订阅' }}
+        </button>
+        <button v-else-if="me?.id" class="quiet" @click="go('/subscriptions')" :disabled="busy">
+          返回我的订阅
+        </button>
+      </div>
+      <ol v-if="steps.length" class="progress-steps" aria-label="订阅步骤">
+        <li
+          v-for="s in steps"
+          :key="s.id"
+          :class="{ current: s.id === step, complete: s.id < step }"
+          :aria-current="s.id === step ? 'step' : undefined"
+        >
+          <button @click="toStep(s.id)" :disabled="s.id >= step || busy">
+            <span
+              ><Check v-if="s.id < step" /><template v-else>{{
+                s.id - (steps[0].id - 1)
+              }}</template></span
+            >
+            {{ s.label }}
+          </button>
+        </li>
+      </ol>
+    </header>
+
+    <div class="wizard-grid">
+      <div class="flow-main" :key="auth || step">
+        <section v-if="auth" class="panel flow-login">
+          <Login
+            :mode="auth"
+            :title="auth === 'bind' ? '绑定接收邮件的邮箱' : '登录以保存订阅'"
+            hint="当前选择会保留。验证后回到这里，确认后才会保存。"
+            @verified="verified"
+          />
+          <div class="error" role="alert" v-if="error">{{ error }}</div>
+          <button class="quiet" :disabled="busy" @click="auth = undefined">
+            <ArrowLeft />返回订阅设置
+          </button>
+        </section>
+        <template v-else-if="step === 1">
+          <div class="flow-intro">
+            <h2>想关注哪些游戏？</h2>
+            <p>
+              {{
+                wantsCalendar
+                  ? '选中的游戏会合并到一个私人日历。'
+                  : '可以多选，也可以在订阅后单独调整每款游戏。'
+              }}{{ !me?.id ? '保存时再登录。' : '' }}
+            </p>
+          </div>
+          <div class="tiles">
+            <button
+              v-for="g in games"
+              :key="g.id"
+              class="tile"
+              :aria-pressed="picks.includes(g.id)"
+              @click="
+                picks = picks.includes(g.id) ? picks.filter((id) => id !== g.id) : [...picks, g.id]
+              "
+            >
+              <img class="art" :src="cover(g.id)" alt="" />
+              <span class="tick"><Check /></span>
+              <span class="subscribed" v-if="me?.prefs.games[g.id]">已订阅</span>
+              <span class="tile-body">
+                <img :src="logo(g.id)" class="icon" alt="" />
+                <span
+                  ><b>{{ g.name }}</b
+                  ><small>{{ g.studio }} · {{ g.region }}</small></span
+                >
+              </span>
+            </button>
+          </div>
+        </template>
+        <template v-else-if="step === 2">
+          <div class="flow-intro">
+            <h2>
+              {{
+                drop
+                  ? name(drop.game) + ' · ' + drop.version + ' 版本前瞻'
+                  : codeGame
+                    ? name(codeGame)
+                    : '想关注哪些内容？'
+              }}
+            </h2>
+            <p>
+              {{
+                drop
+                  ? '只调整这场直播的兑换码提醒，其他场次沿用游戏订阅。'
+                  : codeGame
+                    ? '设置每场前瞻的兑换码提醒。已有日程、周期任务和单场设置都会保留。'
+                    : pickLabel + (picks.length > 1 ? ' 将使用相同规则。' : '')
+              }}
+            </p>
+          </div>
+          <section v-if="!drop && !codeGame" class="panel preferences">
+            <div class="bar">
+              <h3>日程类型</h3>
+              <button
+                class="link"
+                @click="rule.types = rule.types.length === allTypes.length ? [] : [...allTypes]"
+              >
+                {{ rule.types.length === allTypes.length ? '清空选择' : '全选' }}
+              </button>
+            </div>
+            <div class="topics">
+              <button
+                v-for="t in topics"
+                :key="t.id"
+                class="topic"
+                :aria-pressed="rule.types.includes(t.id)"
+                @click="
+                  rule.types = rule.types.includes(t.id)
+                    ? rule.types.filter((k) => k !== t.id)
+                    : [...rule.types, t.id]
+                "
+              >
+                <component :is="t.icon" />
+                <span
+                  >{{ labels[t.id] }}<small>{{ t.hint }}</small></span
+                >
+                <span class="tick"><Check /></span>
+              </button>
+            </div>
+            <template v-if="rule.types.length">
+              <h3 class="timing"><Clock3 />提前多久提醒？</h3>
+              <div class="fields two">
+                <div class="reminder-field">
+                  开始前<SelectMenu label="开始前" v-model="rule.before" :options="starts" />
+                </div>
+                <div class="reminder-field">
+                  结束前<SelectMenu label="结束前" v-model="rule.last" :options="ends" />
+                </div>
+              </div>
+              <p class="hint">仅在官方明确时间后提醒。只有日期的日程会在日历中显示为全天。</p>
+            </template>
+          </section>
+          <section v-if="!drop && !codeGame" class="panel code-panel">
+            <button
+              class="code-toggle"
+              :aria-expanded="expandedTasks"
+              @click="expandedTasks = !expandedTasks"
+            >
+              <ListChecks /><span
+                >周期任务<small>{{
+                  taskCount(rule)
+                    ? '已选择 ' + taskCount(rule) + ' 项'
+                    : '可只选日常和周常，按期记录完成进度'
+                }}</small></span
+              ><ChevronDown />
+            </button>
+            <template v-if="expandedTasks">
+              <label class="setting" v-for="c of options" :key="c.id"
+                ><span
+                  >{{ c.title }}<small>{{ c.hint }}</small></span
+                ><input
+                  type="checkbox"
+                  class="switch"
+                  :checked="rule.tasks?.[c.id] !== undefined"
+                  @change="toggleTask(c.id)"
+              /></label>
+              <label v-if="taskCount(rule)" class="setting"
+                ><span
+                  >周期任务同步到私人日历<small
+                    >对所有已选周期任务生效。保存后可设置提醒时间。</small
+                  ></span
+                ><input
+                  type="checkbox"
+                  class="switch"
+                  v-model="taskCalendar"
+                  @change="taskCalendar && (calendar = true)"
+              /></label>
+              <small v-if="picks.length > 1">批量选择只会新增任务。已有任务及其单项提醒保留。</small>
+            </template>
+          </section>
+          <section v-if="eligible.length && rule.codes" class="panel code-panel">
+            <button
+              v-if="!drop && !codeGame"
+              class="code-toggle"
+              :aria-expanded="expandedCodes || (!rule.types.length && !taskCount(rule))"
+              @click="expandedCodes = !expandedCodes"
+              :disabled="!rule.types.length && !taskCount(rule)"
+            >
+              <Gift /><span
+                >前瞻兑换码<small>{{
+                  codeSummary(rule.codes) || '可单独订阅新码和截止提醒'
+                }}</small></span
+              >
+              <ChevronDown v-if="rule.types.length" />
+            </button>
+            <template v-if="expandedCodes || (!rule.types.length && !taskCount(rule)) || drop">
+              <CodeOptions v-model="rule.codes" :compact="!drop && !codeGame" />
+              <small v-if="!drop && !codeGame"
+                >支持
+                {{ eligible.map(name).join('、') }}。只想订阅兑换码时，可以清空上方日程类型。</small
+              >
+              <button v-else-if="override" class="link" @click="submit(true)" :disabled="busy">
+                恢复游戏设置
+              </button>
+            </template>
+          </section>
+          <p class="hint" v-if="codeGame && !canSave && me?.prefs.games[codeGame]?.codes">
+            这款游戏只订阅了兑换码。可在<button class="link" @click="go('/subscriptions')">
+              我的订阅</button
+            >取消订阅。
+          </p>
+          <p class="hint" v-else-if="!canSave">
+            {{
+              !eligible.length
+                ? '请至少选择一种日程或周期任务。'
+                : eligible.length !== picks.length
+                  ? '部分游戏尚不支持兑换码，请至少选择一种日程或周期任务。'
+                  : '请至少选择一种订阅内容。'
+            }}
+          </p>
+        </template>
+        <template v-else>
+          <div class="flow-intro">
+            <h2>希望怎样接收日程？</h2>
+            <p v-if="reminder">{{ name(reminder.game) }} · {{ reminder.title }}</p>
+            <p>默认在站内查看。可多选，接收方式对账号下所有订阅生效。</p>
+          </div>
+          <SubscriptionChannels
+            v-model:calendar="calendar"
+            v-model:alarms="alarms"
+            v-model:push="push"
+            v-model:mail="mail"
+            :can-sync="canSync"
+            :day-only="!!reminder && dateOnly(reminder)"
+            :code-alerts="codeAlerts"
+            @request-push="requestPush"
+          />
+          <p
+            v-if="
+              !reminder &&
+              me?.prefs.calendarMode === 'start' &&
+              eligible.length &&
+              rule.codes?.calendar &&
+              calendar
+            "
+            class="notice"
+          >
+            日历当前仅显示开始日期。如需同步兑换截止，请在保存后更改日历显示方式。
+          </p>
+          <p v-if="warning" class="notice caution">{{ warning }}</p>
+          <p v-if="!me?.id" class="hint">登录后将保留这些选择，确认后才会保存。</p>
+        </template>
+      </div>
+      <aside class="flow-rail">
+        <SubscriptionPreview
+          :picks="picks"
+          :step="step"
+          :rule="rule"
+          :now="now"
+          :reminder="reminder"
+          :drop="drop"
+          :code-game="codeGame"
+        />
+        <div v-if="!auth" class="flow-bottom">
+          <div v-if="error" class="error" role="alert">{{ error }}</div>
+          <p v-else-if="verifiedMessage" class="success" role="status">{{ verifiedMessage }}</p>
+          <div class="flow-actions">
+            <button v-if="showBack" class="outline" :disabled="busy" @click="toStep(step - 1)">
+              <ArrowLeft />上一步
+            </button>
+            <span v-else-if="info" role="status" class="muted">{{ info }}</span>
+            <button
+              class="primary"
+              @click="next"
+              :aria-busy="loading"
+              :disabled="busy || !picks.length || (step > 1 && !canSave)"
+            >
+              <template v-if="loading"
+                ><span class="spinner" /><span role="status">{{ stage }}</span></template
+              >
+              <template v-else
+                >{{ nextLabel }}<ArrowRight v-if="step < 3 || loginRequired" /><Check v-else
+              /></template>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
   </div>
 </template>
+<style scoped src="./setup.css"></style>

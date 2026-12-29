@@ -1,6 +1,6 @@
 # Gentian HTTP 接口
 
-除健康检查和日历订阅外，以下路径以 `/api/v1` 为前缀。除图片读写和日历下载外，请求和成功响应采用 JSON，错误响应为简短中文文本。写请求携带与 `PUBLIC_URL` 完全一致的 `Origin` 和 `X-Gentian: 1`，常规请求体上限 128 KiB，单张游戏图片上限 8 MiB。浏览器从同源发送，自动携带挑战或登录 Cookie。前端实现见 [api.ts](../web/src/api.ts)。
+除标为站点根路径的接口外，以下路径以 `/api/v1` 为前缀。除图片读写和日历下载外，请求和成功响应采用 JSON，错误响应为简短中文文本。站内写请求携带与 `PUBLIC_URL` 完全一致的 `Origin` 和 `X-Gentian: 1`，常规请求体上限 128 KiB，单张游戏图片上限 8 MiB。浏览器从同源发送，自动携带挑战或登录 Cookie。前端实现见 [api.ts](../web/src/api.ts)。
 
 ## 公开数据
 
@@ -10,10 +10,13 @@
 | `GET /games` | 游戏数组，每项包含 `id`、`name`、`studio`、`region` 和 `art`。其中 `icon`、`cover` 各含 `url`、`custom`、`width`、`height`、`updated`。空 URL 表示使用内置图片 |
 | `GET /games/{game}/art/{slot}?v={hash}` | `icon` 返回 PNG，`cover` 返回 JPEG。优先返回自定义图。支持 HEAD、ETag 和 If-None-Match，指纹匹配时缓存 1 天，无图片时返回 404 |
 | `GET /events` | 日程数组，支持单选 `game`、`type` 和起止日期 `from`、`to`。例如 `/api/v1/events?game=sr&type=banner&from=2027-01-01&to=2027-01-31` |
+| `GET /changes` | 最近 24 小时的公开调整，按时间倒序，最多 12 项。每项包含 `id`、`at`、`reason`、`previous` 与 `current`，后两项为变动前后的日程摘要。只提供公开日程信息 |
 | `GET /events/{id}` | `event`、公告标题 `title`、纯文本 `text` 和图片地址 `images`，无图片时可为 `null` |
 | `GET /code-drops` | 返回最近 60 天以及尚未截止的场次，可用 `game=ys`、`sr`、`zzz`、`ww` 筛选。包含 `id`、`game`、`version`、`anchor`、可选的 `start`、`end`、`conflict`、`codes`、`sources`、`revision`、`updated`、`checked`。起止采用北京时间 RFC 3339 或仅日期，其他时间为 Unix 秒 |
 | `GET /code-drops/{id}` | 单场详情。`codes[]` 保存稳定的 `id`、原样 `value`、可选的 `reward`、`released`、`revoked` 及首次发现时间 `found`。`events` 中的 `live` 及 `code` 截止节点用 `drop` 关联场次，通知链接可用 `/?event={场次 ID}` |
 | `GET /me` | 游客得到空 `id`、`smtp` 和 VAPID 公钥 `vapid`。登录后还包含 `email`、`keys`、`prefs`、`revision`、当前设备 `push` 及已生成的 `calendar` 地址 |
+
+活动、卡池的公开日程 `title` 将可识别的公告动作与名称分开。例如「现实之上六百米 · 复刻寻访」在开始和截止节点共用同一个标题，节点状态由 `start`、`end` 决定。标题经过处理时，`sourceTitle` 保留解析时的标题供检索。详情顶层 `title` 仍为原公告标题。
 
 国服游戏标识见下表。
 
@@ -23,6 +26,8 @@
 | 库洛游戏 | 鸣潮 `ww` |
 | 腾讯游戏 | 洛克王国：世界 `roco` |
 | 鹰角网络 | 明日方舟 `ak`、明日方舟：终末地 `endfield` |
+
+版本日程可带原公告标题 `sourceTitle`。可选的 `brief` 为从原公告正文中逐字核对过的摘录，和模型的 `summary` 分开。
 
 事件可选字段 `aliases` 列出合并前的其他事件 ID。`GET /events/{id}` 可通过任一来源 ID 查询合并后的日程。订阅覆盖与完成标记对所有来源 ID 生效。`checks` 中每项提供 `doc`、`title`、`method` 和 `evidence`，记录关联公告、合并原因或独立图片复核。`reviewNote` 说明仍待确认的原因。仅日期的边界按全天导出，不附带闹钟。
 
@@ -49,11 +54,12 @@
 
 游戏规则可增加 `"codes":{"mode":"first","deadline":true,"calendar":true}`。`mode` 支持 `off`、`first` 和 `each`。`deadline` 控制截止前一小时提醒，`calendar` 控制私人日历截止节点。缺省均关闭，启用任一项后允许 `types:[]`。`prefs.dropRules` 以场次 ID 为键，值与 `codes` 结构一致，最多 300 个，单场设置优先。`code` 只用于展示日程类型，不放入 `types`。
 
-`PUT /me/subscriptions` 整体替换当前账号的订阅偏好。先取得 `GET /me` 的 `revision`。新账号的 `prefs` 可为空对象。保存成功返回 `true`，再读取最新修订号。冲突返回 409，应刷新后由用户重新确认。
+`PUT /me/subscriptions` 整体替换当前账号的订阅偏好。先取得 `GET /me` 的 `revision`。新账号的 `prefs` 可为空对象。保存成功直接返回新的 `revision` 和 `calendar` 地址，未生成或已撤销时地址为空字符串。可选的 `ensureCalendar: true` 会在同一条 SQL 更新中创建缺失的私人日历，保留已存在的地址。省略或传 `false` 时不改变日历地址。修订号冲突返回 409，订阅与地址均不修改，应刷新后由用户重新确认。
 
 ```json
 {
   "revision": 0,
+  "ensureCalendar": true,
   "prefs": {
     "games": {
       "ys": {"types": ["event", "banner"], "before": 60, "last": 1440}
@@ -74,11 +80,70 @@
 
 | 方法与路径 | 请求与效果 |
 | --- | --- |
+| `GET /me/changes` | 当前账号近 30 天未读变动，最多 50 条，字段与公开变动相同，但 `id` 仅用于个人已读操作。过滤未订阅和已完成的事件 |
+| `PUT /me/changes` | 提交 `{"ids":[3,5],"seen":true}` 标为已读，`false` 撤销。最多 50 项，只更新当前账号仍匹配的记录，不修改订阅修订号。连续变动会更换记录 ID，旧请求不影响新记录 |
 | `POST /me/push` | 发送 `PushSubscription.toJSON()` 中的 `endpoint` 与 `keys`，绑定本会话设备 |
 | `DELETE /me/push` | 停用本会话设备 |
-| `POST /me/calendars` | 新建或轮换私人链接，再从 `GET /me` 读取 `calendar` |
-| `DELETE /me/calendars` | 撤销当前链接 |
+| `PUT /me/calendars` | 缺失时签发，否则复用当前私人链接，返回 `{"calendar":"…"}` |
+| `POST /me/calendars` | 显式轮换私人链接，原链接立即失效，返回 `{"calendar":"…"}` |
+| `DELETE /me/calendars` | 撤销当前链接，返回 `{"calendar":""}` |
 | `GET /cal/{token}.ics`（站点根路径） | 只读 iCalendar，无需会话。支持 ETag 和 `If-None-Match`，未变化时返回 304，无效或已撤销返回 404 |
+
+## 周期任务
+
+`GET /tasks` 公开返回当前和即将开始的周期模板。`id` 在同一游戏中稳定，`days` 为间隔天数，`weekday` 使用 0 至 6 表示星期日到星期六，`clock` 使用北京时间。`source`、`doc`、`evidence` 和 `url` 描述依据。可选 `from` 与 `until` 为 Unix 秒，结束时刻不含在内。`skip` 表示跳过本次刷新，`conflict` 表示来源冲突。
+
+`PUT /me/subscriptions` 沿用原有修订号。例如可以使用下列偏好只订阅任务。
+
+```json
+{
+  "games": {
+    "ys": {"types": [], "before": 0, "last": 0, "tasks": {"daily": "", "weekly": "0@18:00"}}
+  },
+  "routine": {"zone": "Asia/Shanghai", "daily": "20:00", "weekly": "19:00", "weekday": 6, "calendar": true, "separate": false}
+}
+```
+
+- `tasks` 以 `daily`、`weekly` 或目录内 `extra-` 开头的 ID 为键。键缺失表示未订阅，空字符串跟随默认值，`-` 关闭提醒，`HH:MM` 或周常的 `星期@HH:MM` 覆盖提醒时刻。每款游戏最多 40 项。
+- `routine` 的默认时刻留空表示不提醒。`zone` 是 IANA 时区，默认北京时间。`separate` 为真时分开发送同时到期的任务。`calendar` 单独决定是否写入私人日历。日历闹钟仍受 `calendarAlarms` 控制。
+- `GET /me/tasks` 返回 `{at,revision,items}`。默认是当前一期，`?range=week` 可看未来七天。实例包含 `id,game,task,title,start,end,remind,done,version`，时间以 Unix 秒表示，未设提醒时省略 `remind`。
+- `PUT /me/tasks` 接受 `{"instance":"实例 ID","version":0,"done":true}`，返回本期实例。重试相同目标幂等，跨期或更新冲突返回 409。任务进度有独立版本号。
+- `GET /admin/docs/{id}` 的 `cycles` 给出本版公告的扫描方式、检查时间及已校验规则。
+
+## AI 助手
+
+`GET /assistant` 公开返回站点 `origin` 和 `version`。以下站内接口需要本人登录会话。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `POST /me/assistants/review` | 提交 `{query}` 检查授权请求，返回客户端、回调、可选写权限及有效期十分钟的请求标识 |
+| `POST /me/assistants/consent` | 提交 `{request,games,writable,writes,approve}`，确认或拒绝后返回已核验的回调地址 `location` |
+| `GET /me/assistants` | 连接列表、授权范围、首次成功查询标志、最近操作和到期时间 |
+| `DELETE /me/assistants/{id}` | 撤销本人的连接和关联预览 |
+| `DELETE /me/assistants/{id}/scopes/{scope}` | 立即撤回该连接的一项写入权限，新增权限需重新走 OAuth |
+| `GET /me/briefing`、`PUT /me/briefing` | 读取、更新 `{revision,settings}`。站内提交携带简报修订号，冲突返回 409 |
+| `POST /me/briefing/preview` | 登录后传 `{settings,grant?}`，按本人连接范围预览。未指定连接时预览全部个人订阅，不推进增量记录 |
+| `GET /me/drafts/{id}` | 查看本人订阅调整或简报偏好的前后差异。不会提交变更 |
+| `POST /me/drafts/{id}` | 提交 `{approve,allowGame?,reminder?,codes?}` 确认或取消。额外授权游戏需显式选择，空提醒值恢复默认。有效期十分钟。修订冲突返回 409，失效、已处理或其他账号返回 404 |
+
+站点根路径提供 `/.well-known/oauth-authorization-server` 和 `/.well-known/oauth-protected-resource/mcp`。`/oauth/authorize` 是站内授权页。外部注册 `POST /oauth/register` 使用 JSON，`POST /oauth/token` 和 `POST /oauth/revoke` 使用表单，`/mcp` 使用 Streamable HTTP 与 Bearer 令牌。这四个外部端点不使用站内写请求头，会话 Cookie 不能代替 MCP 凭据。
+
+授权码绑定回调地址、客户端、PKCE S256 和本站 MCP 资源。`subscriptions:read` 允许查询和生成待确认预览。`writable` 仅代表原周期任务写入权限 `completion:write`。`writes` 是独立勾选的额外权限数组，只接受本次授权页提供的选项。确认前所有写入默认关闭。每次调用在事务内核对授权、账号和游戏范围。
+
+| 工具 | 授权与参数 |
+| --- | --- |
+| `list_subscriptions` | 返回 `scopes`、`allowed`、`subscriptions`、`dropRules`、`briefing` 等 |
+| `list_schedule` | 可选 `game,kind,from,until,timezone,ending`，按本地日期左闭右开。条目有 `event,done,subscribed,actionable,sequence`，账号 `revision` 在顶层 |
+| `list_codes` | 可选 `game,drop,history,timezone`。`drops[]` 包含场次修订号、版本、来源、已发布的口令与标记、单场规则。仅已知确切截止才有 `remainingSeconds` |
+| `get_briefing` | 可选 `game,date,week,timezone`。`personalized=true` 读取偏好效果，`scheduled=true` 在计划运行中应用偏好和去重，两者均不与 `date,week` 同用。任务时间保留 Unix 秒并增加本地时间，`focus` 按起始日分组 |
+| `preview_subscription` | `kind=code` 时用 `mode=first/each/off`、`deadline`、`calendar` 和可选的 `drop`。指定场次单独保存，关闭单场优先于整款游戏 |
+| `preview_briefing` | 覆盖提供的设置项。`time` 为 HH:MM，`timezone` 为 IANA 时区，`range` 可选 `24h,3d,7d,week`，非空 `sections` 整体替换，`dedupe,skipEmpty` 为布尔值 |
+| `set_completion` | `completion:write`，需要 `instance,version,done` |
+| `set_event_completion` | `events:write`，需要 `id,sequence,revision,done` |
+| `set_code_marks` | `codes:write`，需要 `drop,revision,ids,done`。一批 1 到 30 个同场口令 ID，不接受口令本身 |
+| `set_changes_seen` | `changes:write`，需要 `ids` 传入 1 到 30 个属于本人的变动回执 ID |
+
+普通增量请求先传 `incremental=true`，后续带相同筛选条件和 `cursor=上次的 nextCursor`。仅返回新增或更新项，游标过期时重新获取完整结果。计划查询单独维护快照，不能指定游标。`empty` 表示没有返回项目，`silent` 表示按偏好应跳过投递。更多示例见 [Skill](../web/public/skills/gentian/SKILL.md)。
 
 ## 站点管理
 

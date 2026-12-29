@@ -138,6 +138,13 @@ func (a *App) adminDocument(w http.ResponseWriter, r *http.Request) {
 	if internal(w, e) || internal(w, json.Unmarshal([]byte(raw), &d)) {
 		return
 	}
+	var scan string
+	e = tx.QueryRow(`SELECT json_object('method',method,'checked',checked,'rules',json(rules)) FROM cycle_scans s JOIN docs d ON d.id=s.doc AND d.hash=s.hash WHERE s.doc=?`, id).Scan(&scan)
+	if e == sql.ErrNoRows {
+		scan = "null"
+	} else if internal(w, e) {
+		return
+	}
 	events, e := fetchEvents(tx, "WHERE doc=? ORDER BY id", id)
 	if internal(w, e) {
 		return
@@ -190,7 +197,7 @@ func (a *App) adminDocument(w http.ResponseWriter, r *http.Request) {
 	if internal(w, rows.Err()) || internal(w, tx.Commit()) {
 		return
 	}
-	respond(w, map[string]any{"info": info[0], "codeDrops": codeDrops, "text": d.Text, "original": original, "originalTitle": originalTitle, "cover": d.Cover, "images": d.Images, "reference": d.Reference, "events": events, "effective": effective, "logs": logs, "page": p.page, "size": p.size, "total": total})
+	respond(w, map[string]any{"cycles": json.RawMessage(scan), "info": info[0], "codeDrops": codeDrops, "text": d.Text, "original": original, "originalTitle": originalTitle, "cover": d.Cover, "images": d.Images, "reference": d.Reference, "events": events, "effective": effective, "logs": logs, "page": p.page, "size": p.size, "total": total})
 }
 
 func (a *App) reparse(w http.ResponseWriter, r *http.Request) {
@@ -220,6 +227,9 @@ func (a *App) reparse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, e = t.Exec("DELETE FROM poster_pages WHERE doc=?", id); internal(w, e) {
+		return
+	}
+	if _, e = t.Exec("UPDATE cycle_scans SET config=-1 WHERE doc=?", id); internal(w, e) {
 		return
 	}
 	const message = "管理员请求重新解析"

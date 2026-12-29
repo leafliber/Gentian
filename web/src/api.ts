@@ -1,3 +1,11 @@
+export class RequestError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 export async function api<T = unknown>(
   path: string,
   method = 'GET',
@@ -11,9 +19,10 @@ export async function api<T = unknown>(
   const r = await fetch('/api/v1/' + path, {
     method,
     headers,
+    signal: /^(me|auth|code-drops)(\/|$)/.test(path) ? AbortSignal.timeout(20000) : undefined,
     body: data === undefined ? undefined : data instanceof Blob ? data : JSON.stringify(data),
   })
-  if (!r.ok) throw new Error((await r.text()).trim().slice(0, 140) || '服务暂不可用')
+  if (!r.ok) throw new RequestError((await r.text()).trim().slice(0, 140) || '服务暂不可用', r.status)
   return r.json()
 }
 
@@ -42,6 +51,8 @@ export interface Game {
   region: string
 }
 export interface Item {
+  sourceTitle?: string
+  brief?: string
   drop?: string
   id: string
   game: string
@@ -62,7 +73,43 @@ export interface Item {
   updated: number
   doc: string
 }
+export interface Routine {
+  zone?: string
+  daily?: string
+  weekly?: string
+  weekday?: number
+  separate?: boolean
+  calendar?: boolean
+}
+export interface Cycle {
+  id: string
+  game: string
+  title: string
+  days: number
+  weekday: number
+  clock: string
+  source: string
+  doc?: string
+  conflict?: boolean
+  skip?: boolean
+  from?: number
+  until?: number
+  evidence?: string
+  url?: string
+}
+export interface Task {
+  id: string
+  game: string
+  task: string
+  title: string
+  start: number
+  end: number
+  remind?: number
+  done: boolean
+  version: number
+}
 export interface Rule {
+  tasks?: Record<string, string>
   codes?: CodeRule
   types: Kind[]
   before: number
@@ -70,6 +117,7 @@ export interface Rule {
 }
 export type CalendarMode = 'full' | 'both' | 'start' | 'end'
 export interface Prefs {
+  routine?: Routine
   dropRules?: Record<string, CodeRule>
   calendarMode?: CalendarMode
   calendarAlarms?: boolean
@@ -210,14 +258,30 @@ export function period(item: Item) {
   if (!item.start) return format(item.end) + ' 截止'
   return format(item.start) + (item.end ? ' – ' + format(item.end) : '')
 }
+// Use the matching announcement, never a version inferred from another game's dates.
+export function versionDisplay(e: Item) {
+  const source = e.sourceTitle || ''
+  const num = /([0-9]+\.[0-9]+)\s*版本/
+  const value = source.match(num)?.[1] || e.title.match(num)?.[1]
+  const season = source.match(/(S\d+)\s*赛季/i)?.[1]
+  const badge = value ? value + ' 版本' : season ? season + ' 赛季' : ''
+  const release = /(?:版本|赛季)\s*[|｜—-]*\s*「([^」]+)」|「([^」]+)」\s*(?:\d+\.\d+\s*)?版本/
+  const quoted = source.match(release) ?? e.title.match(release)
+  const title = quoted?.[1] || quoted?.[2] || (/闪断更新/.test(source) ? '闪断更新' : e.title)
+  return { title, badge }
+}
 export function eventTitle(e: Item) {
+  if (e.kind === 'version') {
+    const { title, badge } = versionDisplay(e)
+    return badge && !title.includes(badge.split(' ')[0]) ? badge + ' · ' + title : title
+  }
   const main = e.title.split(' · ')[0]
   const quoted = main.match(/「([^」]+)」/)
   if (e.game === 'planet' && main.startsWith('「星海唤舟」')) {
     const sets = Array.from(main.matchAll(/「([^」]+)」/g), (m) => m[1]).slice(1)
     if (sets.length) return sets.join('、')
   }
-  if (e.kind === 'version' || e.kind === 'live') {
+  if (e.kind === 'live') {
     const version = main.match(/(\d+\.\d+)\s*版本/)
     if (version && quoted) return version[1] + ' · ' + quoted[1]
   }
@@ -227,6 +291,9 @@ export function eventStage(e: Item) {
   return e.title.split(' · ').slice(1).join(' · ')
 }
 export function errMessage(e: unknown) {
+  if (e instanceof DOMException && e.name === 'TimeoutError') return '连接超时，请检查网络后重试'
+  if (e instanceof TypeError && /fetch|network|load failed/i.test(e.message))
+    return '网络连接失败，请稍后重试'
   if (e instanceof DOMException && e.name === 'NotAllowedError') return '验证已取消或未获授权'
   return e instanceof Error ? e.message : '操作失败，请稍后再试'
 }

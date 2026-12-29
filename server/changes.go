@@ -92,6 +92,9 @@ func recordChange(tx *sql.Tx, old, ev Event) (scheduleChange, error) {
 	if c.Reason == "" || !relevant(old, at) && !relevant(ev, at) {
 		return c, nil
 	}
+	if err := recordSubscriptionChange(tx, old, ev); err != nil {
+		return c, err
+	}
 	all, err := targets(tx)
 	if err != nil {
 		return c, err
@@ -187,7 +190,7 @@ func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
 		body = "原为 " + timeLabel(j.old) + "\n" + body
 	}
 	body += "（北京时间）"
-	title := findGame(ev.Game).Name + " · " + ev.Title
+	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
 	a.deliver(ctx, t, ev, j.key, "游戏"+reason, reason+" · "+title, body)
 	a.db.Exec(`DELETE FROM change_outbox WHERE delivery=? AND EXISTS(
         SELECT 1 FROM deliveries WHERE id=delivery AND (done=1 OR attempts>=3))`, j.key)
