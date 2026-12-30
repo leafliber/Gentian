@@ -7,6 +7,8 @@ import { hasCalendarItems, newSubscription } from './setup'
 import CalendarOptions from './CalendarOptions.vue'
 import CalendarConnect from './CalendarConnect.vue'
 
+defineProps<{ embedded?: boolean }>()
+
 type Action = 'PUT' | 'POST' | 'DELETE'
 const pending = ref<Action>()
 const confirm = ref<Action>()
@@ -34,8 +36,8 @@ function change(action: Action) {
 </script>
 <template>
   <div class="calendar-page" v-if="me?.id">
-    <button class="quiet" @click="go('/subscriptions')"><ArrowLeft />我的订阅</button>
-    <h1>私人日历</h1>
+    <button v-if="!embedded" class="quiet" @click="go('/subscriptions')"><ArrowLeft />我的订阅</button>
+    <h1 v-if="!embedded">私人日历</h1>
     <div class="calendar-grid">
       <section class="panel">
         <template v-if="!eligible">
@@ -97,6 +99,7 @@ function change(action: Action) {
 </template>
 <style scoped>
 .calendar-page {
+  container-type: inline-size;
   max-width: 1040px;
   margin: auto;
 }
@@ -133,7 +136,7 @@ aside .panel {
   margin-top: 10px;
   min-height: 44px;
 }
-@media (max-width: 820px) {
+@container (max-width: 820px) {
   .calendar-grid {
     grid-template-columns: minmax(0, 1fr);
   }

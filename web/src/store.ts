@@ -1,4 +1,5 @@
-import { ref, computed, watch, onUnmounted, toRef } from 'vue'
+import { ref, computed, watch, onUnmounted, toRef, nextTick } from 'vue'
+import { canOverlay, panelFor } from './panels'
 import { emptyGameRule, channels, isMuted, setMuted } from './subscriptions'
 import {
   api,
@@ -55,6 +56,8 @@ export const error = ref('')
 export const modal = ref<'detail' | ''>('')
 export const page = ref(location.pathname)
 export const routeSearch = ref(location.search)
+// The URL belongs to the topmost view. Keep page and its filters intact behind a drawer.
+export const panel = ref<ReturnType<typeof panelFor>>()
 export const tab = computed(() => {
   if (page.value === '/subscriptions/tasks') return 'tasks'
   if (page.value === '/subscriptions/ai') return 'ai'
@@ -200,11 +203,11 @@ export function useAssistantInvite() {
   }
   return { inviteDismissed, dismissInvite }
 }
-let guard: ((route: string) => boolean) | undefined
+const guards = new Set<(route: string) => boolean>()
 export function useDraft(dirty: () => boolean, label: string, stays?: (route: string) => boolean) {
   const check = (route: string) =>
     !dirty() || stays?.(route) || confirm(label + '尚未保存。要放弃更改并离开吗？')
-  guard = check
+  guards.add(check)
   const unload = (e: BeforeUnloadEvent) => {
     if (dirty()) {
       e.preventDefault()
@@ -213,12 +216,34 @@ export function useDraft(dirty: () => boolean, label: string, stays?: (route: st
   }
   window.addEventListener('beforeunload', unload)
   onUnmounted(() => {
-    if (guard === check) guard = undefined
+    guards.delete(check)
     window.removeEventListener('beforeunload', unload)
   })
 }
 export function canLeave(route: string) {
-  return route === page.value + routeSearch.value || !guard || guard(route)
+  return (
+    route === (panel.value?.route ?? page.value + routeSearch.value) ||
+    [...guards].every((check) => check(route))
+  )
+}
+export function openPanel(route: string) {
+  const next = panelFor(route, me.value?.prefs.games)
+  if (!next || !me.value?.id || !canOverlay(page.value, routeSearch.value)) return go(route)
+  if (!canLeave(route)) return false
+  const state = { panelFrom: page.value + routeSearch.value }
+  if (panel.value) history.replaceState(state, '', route)
+  else history.pushState(state, '', route)
+  error.value = ''
+  panel.value = next
+  return true
+}
+export function closePanel() {
+  if (panel.value) history.back()
+}
+export function syncLocation() {
+  panel.value = undefined
+  page.value = location.pathname
+  routeSearch.value = location.search
 }
 export function go(route: string, replace = false) {
   if (!canLeave(route)) return false
@@ -226,8 +251,7 @@ export function go(route: string, replace = false) {
     if (replace) history.replaceState(null, '', route)
     else history.pushState(null, '', route)
   }
-  page.value = location.pathname
-  routeSearch.value = location.search
+  syncLocation()
   modal.value = ''
   error.value = ''
   window.scrollTo({ top: 0 })
@@ -241,6 +265,7 @@ watch(
     expectAccount(id || '')
     if (id) sessionEnded.value = false
     if (!prev || prev === id) return
+    if (panel.value) syncLocation()
     accountEpoch.value++
     sessionEnded.value = id === ''
     modal.value = ''
@@ -361,8 +386,11 @@ export async function pushToggle(on: boolean) {
   account.push = on
 }
 export async function logout() {
+  if (!canLeave('/')) return
   await api('auth/logout', 'POST')
   me.value = undefined
+  // Unmount any editor before navigating so its discard prompt runs only once.
+  await nextTick()
   go('/')
   await loadMe()
   toast('已退出，此设备不再接收提醒')

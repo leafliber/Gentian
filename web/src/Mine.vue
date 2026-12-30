@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { computed, provide, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, provide } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
   BellOff,
   BellRing,
-  Bot,
-  CalendarPlus,
+  CalendarDays,
+  Clock3,
   ChevronRight,
-  Ellipsis,
+  Pencil,
   Gamepad2,
   ListChecks,
   Plus,
-  Settings2,
-  UserRound,
 } from '@lucide/vue'
 import { eventTitle, labels, period, type Item } from './api'
 import {
@@ -21,6 +19,8 @@ import {
   availableGames,
   busy,
   completed,
+  cover,
+  openPanel,
   match,
   drops,
   go,
@@ -37,7 +37,7 @@ import {
   tab,
   toast,
 } from './store'
-import { calendarPage, dropSetup, gameCodesSetup, gameSetup, newSubscription } from './setup'
+import { dropSetup, gameSetup, newSubscription } from './setup'
 import { codeSummary } from './codes'
 import { taskCount, taskName } from './tasks'
 import { eventOverride, localReminder, reminderPlan, ruleTime } from './subscriptions'
@@ -65,21 +65,6 @@ const excluded = computed(() =>
   ),
 )
 const starter = computed(() => !rules.value.length && !shows.value.length && !singles.value.length)
-const more = ref<HTMLDetailsElement>()
-watch(tab, () => {
-  if (more.value) more.value.open = false
-})
-function closeMore(e: Event) {
-  if (more.value?.open && !more.value.contains(e.target as Node)) more.value.open = false
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', closeMore)
-  document.addEventListener('focusin', closeMore)
-})
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', closeMore)
-  document.removeEventListener('focusin', closeMore)
-})
 const tasks = useTaskFeed(true, () => ['manage', 'alerts', 'tasks'].includes(tab.value))
 provide(taskFeed, tasks)
 const byDrop = computed(() => new Map(drops.value.map((d) => [d.id, d])))
@@ -113,11 +98,10 @@ const next = computed(() => {
 })
 const headline = computed(() => {
   const u = account.value
-  if (u.notificationsPaused) return '邮件和浏览器通知已暂停'
-  if (next.value) return '预计' + localReminder(next.value.at, props.now) + ' 提醒'
+  if (u.notificationsPaused) return '管理员已暂停邮件和浏览器通知，仍可使用私人日历'
   if (u.prefs.email && !u.smtp && !activeChannels.value) return '邮件服务暂不可用'
   if (u.push && !pushAllowed.value && !activeChannels.value) return '本机未允许浏览器通知'
-  if (!activeChannels.value) return '邮件和本机推送未开启'
+  if (!activeChannels.value) return '邮件和本机推送未开启，可点头像进入「接收设置」'
   if (sources.value.events || tasks.issue.value) return '暂时无法更新下次提醒'
   if (tasks.loading.value && !tasks.at.value) return '正在更新提醒时间…'
   if (
@@ -128,29 +112,33 @@ const headline = computed(() => {
     return '仅公布日期，暂时无法定时提醒'
   return '暂无即将触发的定时提醒'
 })
-const subline = computed(() => {
-  const u = account.value
-  if (u.notificationsPaused) return '管理员已暂停通知，仍可使用私人日历'
-  if (next.value) return activeChannels.value + ' · ' + next.value.text
-  if (activeChannels.value) return '已开启' + activeChannels.value + ' · 提醒时间按本地时区显示'
-  if (u.prefs.email && !u.smtp) return '已保留邮件设置，可改用其他接收方式'
-  if (u.push && !pushAllowed.value) return '请检查浏览器权限，或改用邮件'
-  return '已关注的内容可在站内查看'
-})
 function showNext() {
   if (!next.value) return
   if (next.value.id) emit('detail', next.value.id)
   else go('/subscriptions/tasks')
 }
 const tabs = computed(() => [
-  { key: 'manage', title: '我的游戏', count: rules.value.length, path: '/subscriptions' },
+  {
+    key: 'manage',
+    title: '我的游戏',
+    icon: Gamepad2,
+    count: rules.value.length,
+    path: '/subscriptions',
+  },
   {
     key: 'alerts',
     title: '关注日程',
+    icon: CalendarDays,
     count: sources.value.events || sources.value.codes ? null : props.alerts.length,
     path: '/subscriptions?tab=alerts',
   },
-  { key: 'tasks', title: '周期任务', count: taskTotal.value, path: '/subscriptions/tasks' },
+  {
+    key: 'tasks',
+    title: '周期任务',
+    icon: ListChecks,
+    count: taskTotal.value,
+    path: '/subscriptions/tasks',
+  },
 ])
 const sample = computed(() =>
   items.value.find(
@@ -184,37 +172,23 @@ function restoreShow(id: string) {
           v-if="availableGames.length && !(starter && tab === 'manage')"
           class="primary"
           :disabled="busy"
-          @click="go(newSubscription)"
+          @click="openPanel(newSubscription)"
         >
           <Plus />添加游戏
         </button>
-        <details class="more-menu" ref="more" @keydown.esc="more && (more.open = false)">
-          <summary aria-label="更多订阅选项" title="更多"><Ellipsis /></summary>
-          <div class="panel">
-            <button @click="go('/subscriptions/ai')"><Bot />AI 助手与简报</button>
-            <button @click="go(calendarPage)"><CalendarPlus />私人日历</button>
-            <button @click="go('/subscriptions?tab=keys')"><UserRound />账号与登录</button>
-          </div>
-        </details>
-      </div>
-      <section v-if="!starter || tab !== 'manage' || me.notificationsPaused" class="panel overview">
-        <span class="signal"><BellRing v-if="activeChannels" /><BellOff v-else /></span>
-        <div class="summary">
-          <button v-if="next" class="next" :title="subline" @click="showNext">
-            <b>{{ headline }}<ChevronRight /></b>
-            <small>{{ subline }}</small>
+        <div class="reminders" v-if="!starter || tab !== 'manage' || me.notificationsPaused">
+          <button v-if="next" class="next" :title="next.text" @click="showNext">
+            <BellRing /><span
+              >下次提醒 <b>{{ localReminder(next.at, now) }}</b>　·　{{ next.text }}</span
+            ><ChevronRight />
           </button>
-          <template v-else>
-            <b>{{ headline }}</b>
-            <small>{{ subline }}</small>
-          </template>
-          <small v-if="activeChannels && me.prefs.email && !me.smtp">邮件服务暂不可用，已保留设置</small>
+          <span class="inline" v-else>
+            <BellRing v-if="activeChannels" /><BellOff v-else />{{ headline }}
+          </span>
           <button v-if="tasks.issue.value" class="link" @click="tasks.refresh">重试加载任务</button>
+          <small v-if="activeChannels && me.prefs.email && !me.smtp">邮件服务暂不可用，已保留设置</small>
         </div>
-        <button class="outline receive" @click="go('/subscriptions?tab=channels&from=' + tab)">
-          <Settings2 />接收设置
-        </button>
-      </section>
+      </div>
       <nav class="tabs" aria-label="我的订阅">
         <button
           v-for="t in tabs"
@@ -223,8 +197,9 @@ function restoreShow(id: string) {
           :aria-current="tab === t.key ? 'page' : undefined"
           @click="go(t.path)"
         >
-          {{ t.title }}<span v-if="t.count !== null">{{ t.count }}</span>
+          <component :is="t.icon" />{{ t.title }}<span v-if="t.count !== null">{{ t.count }}</span>
         </button>
+        <small v-if="activeChannels" class="receiving">{{ activeChannels }}已开启</small>
       </nav>
       <TaskPage v-if="tab === 'tasks'" />
       <FollowedSchedule
@@ -238,69 +213,52 @@ function restoreShow(id: string) {
         @remind="emit('remind', $event)"
       />
       <template v-else>
-        <section v-if="starter" class="panel starter">
+        <section v-if="!rules.length && !shows.length" class="panel starter">
           <Gamepad2 />
           <h2>选择你常玩的游戏</h2>
-          <p>关注活动、卡池和前瞻，按自己的节奏接收提醒。</p>
+          <p v-if="singles.length">已单独关注 {{ singles.length }} 条日程，可在「关注日程」中查看。</p>
+          <p v-else>关注活动、卡池和前瞻，按自己的节奏接收提醒。</p>
           <button v-if="sample" class="sample" @click="emit('detail', sample.id)">
             <img :src="logo(sample.game)" alt="" /><span
               ><b>{{ name(sample.game) }} · {{ eventTitle(sample) }}</b
               ><small>{{ period(sample) }}</small></span
             ><ChevronRight />
           </button>
-          <button class="primary" @click="go(newSubscription)"><Plus />选择游戏</button>
-          <button class="link" @click="go('/subscriptions/tasks?edit=1')">
+          <button v-if="starter" class="primary" :disabled="busy" @click="openPanel(newSubscription)">
+            <Plus />选择游戏
+          </button>
+          <button class="link" :disabled="busy" @click="openPanel('/subscriptions/tasks?edit=1')">
             只关注日常和周常<ArrowRight />
           </button>
-          <button
-            v-if="!me.notificationsPaused"
-            class="quiet"
-            @click="go('/subscriptions?tab=channels')"
-          >
-            <Settings2 />接收设置
-          </button>
         </section>
-        <div v-if="rules.length || singles.length" class="game-grid">
+        <div v-if="rules.length" class="game-grid">
           <article v-for="[id, rule] in rules" :key="id" class="panel game-rule">
-            <img :src="logo(id)" alt="" />
-            <div class="game-info">
+            <div class="artwork">
+              <img :src="cover(id)" alt="" />
               <h3>{{ name(id) }}</h3>
-              <p v-if="rule.types.length">{{ rule.types.map((k) => labels[k]).join('、') }}</p>
-              <small v-if="rule.types.length">{{ ruleTime(rule) }}</small>
             </div>
-            <button class="outline edit" :aria-label="'编辑 ' + name(id)" @click="go(gameSetup(id))">
-              编辑
-            </button>
-            <div class="extras" v-if="taskCount(rule) || rule.codes">
+            <div class="game-info">
+              <div v-if="rule.types.length">
+                <p>{{ rule.types.map((k) => labels[k]).join('、') }}</p>
+                <small><Clock3 />{{ ruleTime(rule) }}</small>
+              </div>
+              <div v-else>
+                <p>{{ taskCount(rule) ? '周期任务' : '前瞻兑换码' }}</p>
+                <small v-if="taskCount(rule)">{{
+                  Object.keys(rule.tasks!).map(taskName).join('、')
+                }}</small>
+                <small v-if="rule.codes">{{ codeSummary(rule.codes) }}</small>
+              </div>
               <button
-                class="link"
-                v-if="taskCount(rule)"
-                @click="go('/subscriptions/tasks?game=' + encodeURIComponent(id))"
+                class="outline edit"
+                :aria-label="'编辑 ' + name(id)"
+                :disabled="busy"
+                @click="openPanel(gameSetup(id))"
               >
-                <ListChecks />{{ !rule.types.length && !rule.codes ? '仅周期任务' : '周期任务' }} ·
-                {{
-                  Object.keys(rule.tasks!).some((key) => key.startsWith('extra'))
-                    ? taskCount(rule) + ' 项'
-                    : Object.keys(rule.tasks!).map(taskName).join('、')
-                }}<ChevronRight />
-              </button>
-              <button class="link" v-if="rule.codes" @click="go(gameCodesSetup(id))">
-                前瞻兑换码 · {{ codeSummary(rule.codes) || '未开启' }}<ChevronRight />
+                <Pencil /><span>编辑</span>
               </button>
             </div>
           </article>
-          <button
-            v-if="singles.length"
-            class="panel standalone"
-            @click="go('/subscriptions?tab=alerts&filter=single')"
-          >
-            <BellRing /><span
-              >单独关注 {{ singles.length }} 条<small
-                >{{ name(singles[0].game) }} · {{ eventTitle(singles[0])
-                }}{{ singles.length > 1 ? ' 等' : '' }}</small
-              ></span
-            ><ChevronRight />
-          </button>
         </div>
         <section v-if="shows.length" class="panel padded shows">
           <h2>单场兑换码设置</h2>
@@ -323,20 +281,6 @@ function restoreShow(id: string) {
             <button class="quiet" :disabled="busy" @click="restoreShow(id)">恢复游戏设置</button>
           </div>
         </section>
-        <button
-          v-if="finished.length"
-          class="quiet excluded"
-          @click="go('/subscriptions?tab=alerts&filter=done')"
-        >
-          已完成 {{ finished.length }} 条<ChevronRight />
-        </button>
-        <button
-          v-if="excluded.length"
-          class="quiet excluded"
-          @click="go('/subscriptions?tab=alerts&filter=excluded')"
-        >
-          已取消关注 {{ excluded.length }} 条<ChevronRight />
-        </button>
       </template>
     </div>
   </template>
@@ -347,203 +291,139 @@ function restoreShow(id: string) {
   margin-bottom: 14px;
 }
 .center-head {
-  margin-bottom: 18px;
-}
-.center-head h1 {
-  margin-right: auto;
-}
-.more-menu {
-  margin: 0;
-  position: relative;
-}
-.more-menu summary {
   display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  list-style: none;
-  color: var(--text);
-  border-radius: 10px;
-  cursor: pointer;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
 }
-.more-menu summary::-webkit-details-marker {
-  display: none;
-}
-.more-menu[open] summary,
-.more-menu summary:hover,
-.more-menu button:hover {
-  background: var(--soft);
-  color: var(--accent);
-}
-.more-menu summary svg {
-  width: 22px;
-  height: 22px;
-}
-.more-menu .panel {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 4;
-  width: 184px;
-  box-shadow: 0 9px 30px #1017391a;
-  padding: 6px;
-  border-radius: 14px;
-}
-.more-menu button {
-  width: 100%;
-  border-radius: 9px;
-  justify-content: start;
-  gap: 10px;
-  padding: 12px;
-}
-.overview,
-.standalone,
-.sample {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  width: 100%;
-  padding: 18px 22px;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.overview {
-  background: linear-gradient(110deg, var(--paper) 24%, var(--tint));
-  border-color: color-mix(in srgb, var(--line) 80%, var(--accent));
-}
-.signal {
-  background: var(--tint);
-  color: var(--accent);
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.signal svg {
-  width: 22px;
-  height: 22px;
-}
-.summary,
-.standalone span,
-.sample span {
-  flex: 1;
+.reminders {
+  grid-column: 1/-1;
   min-width: 0;
-}
-.next {
-  display: block;
-  max-width: 100%;
-  text-align: left;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
-.summary b {
-  font-size: 16px;
+.reminders .inline,
+.next {
+  justify-content: flex-start;
+  max-width: 100%;
 }
-.next small {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.next svg {
-  margin-left: 4px;
+.reminders svg:first-child {
   color: var(--accent);
+  width: 16px;
 }
-.summary small,
-.standalone small {
-  font-size: 13px;
-  margin-top: 4px;
+.reminders .link {
+  margin-left: 10px;
+}
+.next span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.next b {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.next svg:last-child {
+  width: 14px;
 }
 .tabs button {
   gap: 8px;
+  white-space: nowrap;
 }
 .tabs span {
   font-size: 12px;
   line-height: 1.7;
   min-width: 21px;
   padding-inline: 6px;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--soft);
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .tabs .active span {
   background: var(--tint);
 }
+.receiving {
+  margin: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.receiving:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 3px var(--good-soft);
+}
 .game-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 20px;
 }
 .game-rule {
-  display: grid;
-  align-content: space-between;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 0 16px;
-  align-items: start;
-  padding: 22px;
+  overflow: hidden;
 }
-.game-rule:only-child {
-  grid-column: 1/-1;
+.artwork {
+  position: relative;
+  height: clamp(130px, 13vw, 166px);
+  background: #23356a;
 }
-.game-rule img {
-  width: 54px;
-  height: 54px;
-  border-radius: 16px;
+.artwork img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+  object-position: center 24%;
+}
+.artwork h3 {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 14px 21px;
+  background: linear-gradient(0deg, #070d24c7, #0d152e58 28%, transparent 63%);
+  color: white;
+  font-size: 21px;
+  text-shadow: 0 2px 5px #0003;
 }
 .game-info {
-  align-self: start;
-  overflow-wrap: anywhere;
-}
-.game-info h3 {
-  font-size: 17px;
-}
-.game-info h3:only-child {
-  min-height: 44px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px 18px;
+  gap: 10px;
 }
 .game-info p {
-  font-size: 13px;
-  margin: 5px 0 0;
+  margin: 0;
 }
-.extras {
-  grid-column: 1/-1;
+.game-info small {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  margin-top: 14px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
-}
-.extras button {
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
-  text-align: left;
-  justify-content: start;
-  gap: 5px;
-  overflow-wrap: anywhere;
 }
-.extras svg {
-  width: 16px;
+.game-info svg {
+  width: 15px;
 }
-.extras svg:last-child {
-  width: 14px;
+.edit {
+  font-size: 13.5px;
+  flex: none;
+  min-height: 37px;
+  padding: 0 12px;
 }
-.shows,
-.excluded {
+.shows {
   margin-top: 16px;
 }
-.standalone:nth-child(odd) {
-  grid-column: 1/-1;
-}
-.standalone,
 .sample {
-  justify-content: start;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.standalone > svg {
-  color: var(--accent);
+.sample span {
+  flex: 1;
+  min-width: 0;
 }
 .starter {
   display: flex;
@@ -578,99 +458,73 @@ function restoreShow(id: string) {
   height: 40px;
   border-radius: 12px;
 }
-.excluded {
-  margin-right: 16px;
-  min-height: 40px;
-}
-.excluded,
-.starter .quiet {
-  font-size: 13px;
-  color: var(--muted);
-}
-@media (max-width: 1000px) {
-  .game-rule {
-    padding: 16px;
-    gap: 0 12px;
-  }
-  .game-rule img {
-    width: 45px;
-    height: 45px;
-    border-radius: 13px;
-  }
-}
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .game-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 14px;
   }
-}
-@media (max-width: 600px) {
-  .center-head {
-    gap: 6px;
-    margin-bottom: 14px;
+  .game-info {
+    padding: 13px 15px;
   }
-  .overview,
-  .standalone {
-    gap: 10px;
-    padding: 14px;
+  .game-info p {
+    font-size: 13px;
   }
-  .summary b {
-    font-size: 14px;
-  }
-  .summary small,
-  .standalone small {
+  .game-info small {
     font-size: 12px;
   }
-  .signal {
+  .artwork h3 {
+    font-size: 19px;
+    padding: 12px 16px;
+  }
+}
+@media (max-width: 755px) {
+  .receiving {
     display: none;
   }
-  .overview .outline,
-  .center-head .primary,
-  .edit {
-    padding: 0 11px;
-    gap: 5px;
-    font-size: 13px;
-    min-height: 40px;
+  .game-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
+  .artwork {
+    height: clamp(108px, 31vw, 160px);
+  }
+  .reminders {
+    font-size: 13px;
+  }
+  .center-head .primary {
+    padding: 0 12px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 520px), (min-width: 756px) and (max-width: 870px) {
   .tabs button {
     gap: 5px;
   }
-  .game-info h3 {
-    font-size: 16px;
+  .tabs button svg,
+  .edit span {
+    display: none;
   }
-  .extras {
-    margin-top: 10px;
-    padding-top: 6px;
+  .edit {
+    width: 38px;
+    padding: 0;
   }
-  .extras button {
-    min-height: 36px;
+  .game-info {
+    gap: 7px;
   }
-  .shows,
-  .excluded {
-    margin-top: 12px;
+  .game-info p {
+    font-size: 12.5px;
   }
 }
 @media (max-width: 375px) {
-  .receive svg {
-    display: none;
-  }
   .tabs {
     gap: 4px;
     font-size: 13px;
   }
   .tabs span {
     font-size: 11px;
-    padding-inline: 3px;
     min-width: 16px;
+    padding-inline: 3px;
   }
-  .game-rule {
-    padding: 13px;
-    gap: 0 10px;
-  }
-  .game-rule img {
-    width: 38px;
-    height: 38px;
-    border-radius: 12px;
+  .game-info {
+    padding: 12px;
   }
 }
 </style>

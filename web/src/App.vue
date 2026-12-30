@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import SelectMenu from './SelectMenu.vue'
+import ProfileMenu from './ProfileMenu.vue'
+import SubscriptionPanel from './SubscriptionPanel.vue'
+import { panelFor } from './panels'
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import {
   ArrowRight,
@@ -70,6 +73,9 @@ import {
   alertText,
   toast,
   page,
+  panel,
+  openPanel,
+  syncLocation,
 } from './store'
 import { newSubscription, loginPage, calendarPage, gameSetup, setEventReminder } from './setup'
 import {
@@ -227,7 +233,8 @@ function detail(id: string) {
   })
 }
 function addSubscription() {
-  go(me.value?.id ? newSubscription : loginPage + '?next=new')
+  if (me.value?.id) openPanel(newSubscription)
+  else go(loginPage + '?next=new')
 }
 const detailPlan = computed(() =>
   article.value && me.value?.id
@@ -286,7 +293,7 @@ function remind(e: Item) {
           : !plan.at
             ? plan.reason
             : !activeChannels.value
-              ? '请在接收设置中开启通知'
+              ? '请点头像，在「接收设置」中开启通知'
               : '预计' + localReminder(plan.at, Date.now()) + ' 通过' + activeChannels.value + '提醒'),
     )
   }).finally(() => (reminders.value = ''))
@@ -297,19 +304,32 @@ function focusSearch() {
   nextTick(() => search.value?.focus())
 }
 function shortcut(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !modal.value) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !modal.value && !panel.value) {
     e.preventDefault()
     focusSearch()
   }
 }
 function back() {
-  if (!canLeave(location.pathname + location.search)) {
-    history.pushState(null, '', page.value + routeSearch.value)
+  const route = location.pathname + location.search
+  const base = page.value + routeSearch.value
+  if (!canLeave(route)) {
+    if (panel.value) history.pushState({ panelFrom: base }, '', panel.value.route)
+    else history.pushState(null, '', base)
     return
   }
-  page.value = location.pathname
-  routeSearch.value = location.search
   error.value = ''
+  if (panel.value && route === base) {
+    panel.value = undefined
+    return
+  }
+  if (me.value?.id && history.state?.panelFrom === base) {
+    const next = panelFor(route, me.value.prefs.games)
+    if (next) {
+      panel.value = next
+      return
+    }
+  }
+  syncLocation()
   finding.value = false
   modal.value = ''
   reset()
@@ -356,6 +376,7 @@ function refreshAccount(event?: Event) {
     .catch(() => {}) // Keep the last known status on a transient outage.
 }
 watch(tab, () => refreshAccount())
+watch(panel, () => refreshAccount())
 watch(page, () => {
   if (page.value !== '/') finding.value = false
   if (subscriptions.value) {
@@ -401,9 +422,6 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', refreshAccount)
   window.removeEventListener('popstate', back)
 })
-function accountTab(next: string) {
-  navigate('/subscriptions?tab=' + next)
-}
 function closeSearch() {
   finding.value = false
   reset()
@@ -435,15 +453,6 @@ function closeSearch() {
           <Search /><span>搜索游戏、活动</span><kbd>⌘ K</kbd>
         </button>
         <button
-          v-if="me?.id"
-          class="quiet bell"
-          aria-label="关注日程"
-          title="关注日程"
-          @click="accountTab('alerts')"
-        >
-          <Bell />
-        </button>
-        <button
           v-if="!isSetup && !access && !managing && (!me?.id || availableGames.length)"
           class="primary create"
           :disabled="busy"
@@ -452,15 +461,7 @@ function closeSearch() {
         >
           <Plus /><span>添加订阅</span>
         </button>
-        <button
-          v-if="me?.id"
-          class="avatar"
-          :aria-label="'账号与登录 · ' + (me.email || me.id.slice(0, 7))"
-          title="账号与登录"
-          @click="accountTab('keys')"
-        >
-          <UserRound />
-        </button>
+        <ProfileMenu v-if="me?.id" :key="me.id" :user="me" />
         <button
           v-else-if="!isSetup && !access"
           class="outline signin"
@@ -473,7 +474,11 @@ function closeSearch() {
     </div>
   </header>
   <main class="wrap">
-    <div v-if="error && !modal && (!isSetup || !me || !started)" class="error bar" role="alert">
+    <div
+      v-if="error && !panel && !modal && (!isSetup || !me || !started)"
+      class="error bar"
+      role="alert"
+    >
       {{ error }} <button class="quiet" @click="error = ''"><X /></button>
     </div>
     <div
@@ -561,7 +566,7 @@ function closeSearch() {
                 <p>{{ g.region }}　·　{{ count(g.id) }} 项进行中</p>
                 <div class="bar">
                   <button class="link" @click="chooseGame(g.id)">查看日程 <ArrowRight /></button>
-                  <button class="outline" @click="go(gameSetup(g.id))">
+                  <button class="outline" @click="openPanel(gameSetup(g.id))">
                     {{ me?.prefs?.games[g.id] ? '编辑订阅' : '订阅' }}
                   </button>
                 </div>
@@ -777,7 +782,7 @@ function closeSearch() {
         <button
           v-else-if="article.event.kind === 'live' && hasCodes(article.event.game)"
           class="outline wide"
-          @click="go(gameSetup(article.event.game))"
+          @click="openPanel(gameSetup(article.event.game))"
         >
           设置前瞻兑换码提醒
         </button>
@@ -829,7 +834,7 @@ function closeSearch() {
           /></a>
         </details>
         <div class="actions">
-          <button class="outline" @click="go(gameSetup(article.event.game))">
+          <button class="outline" @click="openPanel(gameSetup(article.event.game))">
             {{ me?.prefs?.games[article.event.game] ? '编辑游戏订阅' : '订阅这款游戏' }}
           </button>
           <button
@@ -856,13 +861,14 @@ function closeSearch() {
           </button>
         </div>
       </template>
-      <div v-if="error" class="error" role="alert">{{ error }}</div>
-      <div v-if="alertText && modal" class="success" role="status">
+      <div v-if="error && !panel" class="error" role="alert">{{ error }}</div>
+      <div v-if="alertText && modal && !panel" class="success" role="status">
         {{ alertText }}<button v-if="undoAction" :disabled="busy" @click="undoToast">撤销</button>
       </div>
     </section>
   </dialog>
-  <div class="toast" role="status" v-if="alertText && !modal">
+  <SubscriptionPanel v-if="panel && me?.id" :panel="panel" :now="time" />
+  <div class="toast" role="status" v-if="alertText && !modal && !panel">
     {{ alertText }}<button v-if="undoAction" :disabled="busy" @click="undoToast">撤销</button>
   </div>
 </template>

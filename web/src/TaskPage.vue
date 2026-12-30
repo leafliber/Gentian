@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRight, BellRing, CalendarPlus, Check, Clock3, SlidersHorizontal } from '@lucide/vue'
+import { BellRing, CalendarPlus, Check, Clock3, SlidersHorizontal } from '@lucide/vue'
 import { api, errMessage, type Cycle, dateLabel } from './api'
 import {
   activeChannels,
@@ -8,6 +8,8 @@ import {
   error,
   games,
   go,
+  openPanel,
+  closePanel,
   me,
   prefs,
   logo,
@@ -23,9 +25,10 @@ import TaskList from './TaskList.vue'
 import TaskClock from './TaskClock.vue'
 import SelectMenu from './SelectMenu.vue'
 
-const params = computed(() => new URLSearchParams(routeSearch.value))
+const props = defineProps<{ embedded?: boolean }>()
+const params = computed(() => new URLSearchParams(props.embedded ? '' : routeSearch.value))
 const focusGame = computed(() => params.value.get('game') || '')
-const editing = computed(() => params.value.get('edit') === '1' || !!focusGame.value)
+const editing = computed(() => props.embedded || params.value.get('edit') === '1' || !!focusGame.value)
 const cycles = ref<Cycle[]>([]),
   failure = ref(''),
   loading = ref(false)
@@ -124,7 +127,8 @@ function save() {
     await savePrefs(p, p.routine.calendar && count.value > 0 && !me.value?.calendar)
     ver.value = me.value?.revision
     original.value = snapshot()
-    go('/subscriptions/tasks', true)
+    if (props.embedded) closePanel()
+    else go('/subscriptions/tasks', true)
     toast('周期任务已保存')
   })
 }
@@ -135,20 +139,17 @@ function save() {
       <div>
         <h2>日常与周常</h2>
       </div>
-      <button class="outline" @click="go('/subscriptions/tasks?edit=1')">
+      <button class="outline" :disabled="busy" @click="openPanel('/subscriptions/tasks?edit=1')">
         <SlidersHorizontal />管理任务
       </button>
     </div>
     <TaskList mode="manage" />
     <div class="bar task-links">
       <small>按国服时间刷新，完成后本期不再提醒。</small>
-      <button class="link" @click="go('/subscriptions/ai')">
-        {{ me?.assistantConnected ? '管理' : '连接' }} AI 助手 <ArrowRight />
-      </button>
     </div>
   </div>
   <div v-else class="task-form">
-    <div class="bar task-intro">
+    <div v-if="!embedded" class="bar task-intro">
       <div>
         <h2>管理周期任务</h2>
       </div>
@@ -285,15 +286,9 @@ function save() {
             ><input type="checkbox" class="switch" v-model="routine.calendar"
           /></label>
           <p class="hint" v-if="!activeChannels">
-            当前没有可用的通知渠道。可先保存，再前往「接收设置」查看通知状态。
+            当前没有可用的通知渠道。保存后可点头像，在「接收设置」中查看通知状态。
           </p>
-          <button
-            class="link"
-            v-if="me?.calendar && me.prefs.routine?.calendar"
-            @click="go('/subscriptions/calendar')"
-          >
-            连接私人日历 <ArrowRight />
-          </button>
+          <small v-if="routine.calendar">保存后可点头像，进入「私人日历」获取订阅地址。</small>
         </section>
       </aside>
     </div>
@@ -331,6 +326,9 @@ function save() {
   .task-intro {
     margin-bottom: 12px;
   }
+}
+.task-form {
+  container-type: inline-size;
 }
 .two-panels {
   display: grid;
@@ -448,7 +446,7 @@ function save() {
 .task-editor > small {
   margin-top: 14px;
 }
-@media (max-width: 1080px) {
+@container (max-width: 1080px) {
   .game-tasks {
     grid-template-columns: 1fr;
   }
@@ -459,7 +457,7 @@ function save() {
     grid-template-columns: 1fr 1fr;
   }
 }
-@media (max-width: 800px) {
+@container (max-width: 800px) {
   .two-panels {
     grid-template-columns: 1fr;
   }
@@ -490,7 +488,7 @@ function save() {
 .task-form :deep(button) {
   scroll-margin-bottom: 92px;
 }
-@media (max-width: 410px) {
+@container (max-width: 410px) {
   .weekly:has(input[type='time']) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;

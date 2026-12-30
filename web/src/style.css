@@ -358,7 +358,6 @@ kbd {
   font: 11px system-ui;
   background: var(--paper);
 }
-.avatar,
 .x,
 .slides button {
   width: 36px;
@@ -366,10 +365,6 @@ kbd {
   border-radius: 50%;
   background: var(--tint);
   color: var(--accent);
-}
-.bell svg {
-  width: 21px;
-  height: 21px;
 }
 .layout {
   display: grid;

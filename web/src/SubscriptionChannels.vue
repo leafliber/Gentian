@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BellRing, Bot, ArrowUpRight, CalendarPlus, Mail, Monitor } from '@lucide/vue'
+import { BellRing, CalendarPlus, Mail, Monitor } from '@lucide/vue'
 import { busy, me, pushSupported } from './store'
 
 const props = defineProps<{ canSync: boolean; codeAlerts: boolean; dayOnly: boolean }>()
@@ -76,11 +76,6 @@ function selectPush(event: Event) {
       >
       <input type="checkbox" class="switch" v-model="mail" :disabled="!me?.smtp" />
     </label>
-    <a class="setting channel" href="/subscriptions/ai" target="_blank" rel="noopener noreferrer">
-      <span class="channel-icon"><Bot /></span
-      ><span>AI 助手<small>在新标签页连接并定制简报。写入权限逐项授权，不影响当前选择。</small></span
-      ><ArrowUpRight />
-    </a>
   </fieldset>
   <p class="notice" v-if="!push && !mail && codeAlerts">
     新码和兑换截止提醒需要开启浏览器或邮件通知。日历只同步已公布的截止时间。
@@ -95,8 +90,8 @@ function selectPush(event: Event) {
   <p v-else class="notice">
     <BellRing />{{
       me?.prefs.muteChanges
-        ? '日程变更通知已关闭，可在「我的订阅」开启。'
-        : '改期和取消也会通过已开启的渠道通知，可在「我的订阅」关闭。'
+        ? '日程变更通知已关闭，可点头像，在「接收设置」中开启。'
+        : '改期和取消也会通过已开启的渠道通知，可点头像，在「接收设置」中关闭。'
     }}
   </p>
 </template>

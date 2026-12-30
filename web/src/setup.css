@@ -606,3 +606,115 @@
     font-size: 13px;
   }
 }
+
+/* In-place editing from My Subscriptions */
+.wizard.embedded {
+  height: 100%;
+}
+.embedded .flow-main {
+  padding: var(--pad) var(--pad) 0;
+}
+.embedded .wizard-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 18px;
+  min-height: 100%;
+}
+.embedded .flow-rail {
+  display: contents;
+}
+.embedded .flow-bottom {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  padding: 14px var(--pad) max(14px, env(safe-area-inset-bottom));
+  margin: auto 0 0;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+.embedded .flow-actions {
+  justify-content: flex-end;
+}
+.embedded .flow-actions button {
+  flex: none;
+  min-width: auto;
+  min-height: 40px;
+  font-size: 14px;
+}
+.embedded .preferences,
+.embedded .code-panel {
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+}
+.embedded .preferences,
+.embedded .code-panel,
+.embedded .delivery-note {
+  margin-top: 22px;
+}
+.embedded .topics,
+.embedded .tiles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+.embedded .tile .art,
+.embedded .topic small,
+.embedded .topic > svg,
+.embedded .tile-body small {
+  display: none;
+}
+.embedded .tile {
+  border-radius: 11px;
+}
+.embedded .tile-body {
+  padding: 9px;
+  gap: 8px;
+}
+.embedded .tile-body b {
+  font-size: 13px;
+}
+.embedded .tile-body img {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.embedded .tile .tick {
+  display: none;
+}
+.embedded .tile[aria-pressed='true'] .tick {
+  display: flex;
+  width: 18px;
+  height: 18px;
+  top: 1px;
+  right: 1px;
+  border: 0;
+}
+.embedded .tile[aria-pressed='true'] .tile-body {
+  padding-right: 20px;
+}
+.embedded .topic {
+  padding: 12px;
+  min-height: 46px;
+}
+.current-game {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.current-game img {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+.embedded .manage-game {
+  margin-top: 10px;
+}
+.embedded .manage-game .quiet {
+  color: var(--warn);
+}
+.embedded .flow-main :is(button, input) {
+  scroll-margin-bottom: 88px;
+}

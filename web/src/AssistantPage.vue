@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Copy,
   Link2,
-  ListChecks,
   LockKeyhole,
   RefreshCw,
   ShieldCheck,
@@ -12,20 +11,23 @@ import {
   Unplug,
 } from '@lucide/vue'
 import { api, errMessage, dateLabel } from './api'
-import { me, go, toast, run, busy, shortName, routeSearch } from './store'
+import { me, go, toast, run, busy, shortName, routeSearch, panel, openPanel } from './store'
 import { installPrompt, granted, weeklyExample, weeklyAssistantPath, type Connection } from './assistant'
 import BriefingPanel from './BriefingPanel.vue'
-const params = new URLSearchParams(routeSearch.value)
+const props = defineProps<{ publicPage?: boolean; embedded?: boolean }>()
+const params = computed(
+  () => new URLSearchParams(props.embedded ? panel.value?.search : routeSearch.value),
+)
 const tab = computed({
-  get: () => (new URLSearchParams(routeSearch.value).get('tab') === 'briefing' ? 'briefing' : 'connect'),
+  get: () => (params.value.get('tab') === 'briefing' ? 'briefing' : 'connect'),
   set: (value: string) => {
-    const search = new URLSearchParams(routeSearch.value)
+    const search = new URLSearchParams(params.value)
     if (value === 'briefing') search.set('tab', value)
     else search.delete('tab')
-    go('/subscriptions/ai' + (search.size ? '?' + search : ''))
+    const navigate = props.embedded ? openPanel : go
+    navigate('/subscriptions/ai' + (search.size ? '?' + search : ''))
   },
 })
-const props = defineProps<{ publicPage?: boolean }>()
 const info = ref({ version: '', origin: location.origin })
 const endpoint = computed(() => info.value.origin + '/mcp')
 const skill = computed(() => info.value.origin + '/skills/gentian/SKILL.md')
@@ -91,7 +93,7 @@ const prompts = [
     hint: '先在站内确认偏好，再到支持计划任务的助手中启用定时查询。',
   },
 ]
-const example = ref(params.get('example') === 'weekly' ? prompts.indexOf(weeklyExample) : 0)
+const example = ref(params.value.get('example') === 'weekly' ? prompts.indexOf(weeklyExample) : 0)
 const connectPath = computed(() =>
   prompts[example.value] === weeklyExample ? weeklyAssistantPath : '/subscriptions/ai',
 )
@@ -169,14 +171,11 @@ onUnmounted(() => {
   <div class="assistant">
     <div class="bar title">
       <div>
-        <h1>{{ publicPage ? '安装 Gentian Skill' : 'AI 助手' }}</h1>
+        <h1 v-if="!embedded">{{ publicPage ? '安装 Gentian Skill' : 'AI 助手' }}</h1>
         <p>查询游戏日程、兑换码和任务进度，按你的习惯生成简报。</p>
       </div>
       <button class="link" v-if="publicPage" @click="go(connectPath)">
         {{ me?.id ? '管理授权' : '登录并连接' }}<ArrowRight />
-      </button>
-      <button class="link" v-else @click="go('/subscriptions/tasks')">
-        <ListChecks />管理周期任务 <ArrowRight />
       </button>
     </div>
     <p v-if="failure" role="alert">{{ failure }} <button class="link" @click="refresh">重试</button></p>
@@ -322,6 +321,9 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.assistant {
+  container-type: inline-size;
+}
 .assistant-tabs {
   display: flex;
   gap: 5px;
@@ -533,7 +535,7 @@ summary {
 .connection .link {
   margin-top: 12px;
 }
-@media (max-width: 800px) {
+@container (max-width: 800px) {
   .assistant-grid {
     grid-template-columns: 1fr;
     gap: 16px;

@@ -489,7 +489,7 @@ aside .bar {
 aside .bar :deep(.select-menu) {
   max-width: 44%;
 }
-@media (max-width: 800px) {
+@container (max-width: 800px) {
   .briefing {
     grid-template-columns: 1fr;
     gap: 16px;

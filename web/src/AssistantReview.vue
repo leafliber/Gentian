@@ -265,7 +265,7 @@ function decide(approve: boolean) {
             ? '账号已暂停主动通知'
             : activeChannels
               ? '接收渠道 · ' + activeChannels
-              : '尚未启用通知。确认后可在「我的订阅」的接收设置中开启。'
+              : '尚未启用通知。确认后可点头像，在「接收设置」中开启。'
         }}
       </p>
       <label v-if="!draft.granted" class="setting"

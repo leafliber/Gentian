@@ -38,6 +38,7 @@ import {
   logo,
   match,
   me,
+  openPanel,
   personalDrops,
   run,
   shortName,
@@ -180,7 +181,7 @@ function markRead(ids: number[], seen = true) {
     <img src="/mark.svg" alt="" />
     <h1>先选你玩的游戏</h1>
     <p>订阅后，首页会显示你关注的版本、日程调整和前瞻兑换码。</p>
-    <button class="primary" @click="go(newSubscription)"><Plus />选择游戏</button>
+    <button class="primary" @click="openPanel(newSubscription)"><Plus />选择游戏</button>
     <button class="link" @click="go('/calendar?scope=all')">先看看全部日历 <ArrowRight /></button>
   </section>
   <template v-else>
@@ -405,7 +406,7 @@ function markRead(ids: number[], seen = true) {
     <div v-if="availableGames.length" class="bottom-guide">
       <span>{{ me?.id ? '还玩其他游戏？' : '想只看自己玩的游戏？' }}</span><a
         :href="newSubscription"
-        @click.prevent="go(newSubscription)"
+        @click.prevent="openPanel(newSubscription)"
         >{{ me?.id ? '订阅更多游戏' : '选择要订阅的游戏' }} <ArrowRight
       /></a>
     </div>
