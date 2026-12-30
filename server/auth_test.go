@@ -125,6 +125,33 @@ func TestConcurrentEmailVerification(t *testing.T) {
 	}
 }
 
+func TestAccountWritesRecheckSession(t *testing.T) {
+	a := testApp(t)
+	for _, tc := range []struct{ path, body string }{
+		{"push", testSubscription(t, "https://fcm.googleapis.com/device")},
+		{"email/verify", `{"code":"123456"}`},
+	} {
+		c := testPlayer(t, a, tc.path, Prefs{})
+		storageExec(t, a.db, "UPDATE accounts SET email=NULL WHERE id=?", tc.path)
+		revoked := false
+		r := httptest.NewRequest("POST", "/api/v1/me/"+tc.path, checkedAuthBody{strings.NewReader(tc.body), func() {
+			if !revoked {
+				revoked = true
+				storageExec(t, a.db, "DELETE FROM sessions WHERE uid=?", tc.path)
+			}
+		}})
+		r.Header.Set("Origin", a.origin)
+		r.Header.Set("X-Gentian", "1")
+		r.AddCookie(c)
+		r.AddCookie(emailChallenge(t, a, tc.path, "new@example.org"))
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, r)
+		if !revoked || w.Code != 401 || sqlCount(t, a, "devices") != 0 || sqlCount(t, a, "accounts WHERE email IS NOT NULL") != 0 {
+			t.Fatal("binding after logout", tc.path, w.Code)
+		}
+	}
+}
+
 // Exercise the real WebAuthn parsers and validators with a local ES256
 // credential, no browser, external authenticator or pre-recorded sessions.
 func TestPasskeyRegistrationAndLogin(t *testing.T) {
@@ -197,12 +224,13 @@ func TestPasskeyRegistrationAndLogin(t *testing.T) {
 			t.Fatal("challenge reused")
 		}
 		if action == "register" {
+			enablePush(t, a, session, "test-device")
 			if call(a, "POST", "auth/logout", "", "", session).Code != 200 {
 				t.Fatal("logout failed")
 			}
 		}
 	}
-	if sqlCount(t, a, "accounts") != 1 || sqlCount(t, a, "passkeys") != 1 || sqlCount(t, a, "sessions") != 1 {
+	if sqlCount(t, a, "accounts") != 1 || sqlCount(t, a, "passkeys") != 1 || sqlCount(t, a, "sessions") != 1 || sqlCount(t, a, "devices") != 0 {
 		t.Fatal("unexpected account state after sign-in")
 	}
 	// Binding an email is a credential change, not a new login.

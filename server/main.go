@@ -45,6 +45,8 @@ type App struct {
 	key                 []byte
 	wa                  *webauthn.WebAuthn
 	client, media       *http.Client
+	pushClient          *http.Client
+	extraPushHosts      []string
 	smtp                atomic.Pointer[smtpConfig]
 	mail                func(context.Context, smtpConfig, string, mailMessage) error
 	vapidPriv, vapidPub string
@@ -163,6 +165,12 @@ func openApp(dir, origin string) (*App, error) {
 		return nil, err
 	}
 	a.client = &http.Client{Transport: safeTransport(), CheckRedirect: denyRedirect, Timeout: 100 * time.Second}
+	a.pushClient = &http.Client{Transport: safeTransport(), CheckRedirect: denyRedirect, Timeout: 8 * time.Second}
+	for _, host := range strings.Split(os.Getenv("WEB_PUSH_EXTRA_HOSTS"), ",") {
+		if h := strings.ToLower(strings.TrimSpace(host)); h != "" {
+			a.extraPushHosts = append(a.extraPushHosts, h)
+		}
+	}
 	a.media = &http.Client{CheckRedirect: denyRedirect, Timeout: 20 * time.Second}
 	if err = a.openStorage(); err != nil {
 		return nil, err

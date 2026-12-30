@@ -179,7 +179,7 @@ docker compose exec gentian /app/gentian admin-token
 | [周期任务](http://localhost:8080/subscriptions/tasks) | 本期清单直接打卡并自动保存。点「管理任务」设置任务、时区和提醒时间，保存后生效 |
 | [接收设置](http://localhost:8080/subscriptions?tab=channels) | 点头像进入，管理邮箱、本机推送和变更通知。预计时间按本地时区展示，不含尚未公布的新码与日程变动，实际投递取决于渠道和最新进度 |
 | [添加订阅](http://localhost:8080/subscriptions/new) | 多选游戏后预览近期日程，选择类型和提前时间，再确认接收方式。可返回上一步修改。单项关注或静音优先于游戏规则。服务器校验修订号，避免跨设备同时编辑互相覆盖 |
-| 浏览器通知 | 在支持 Web Push 的浏览器中主动开启。退出登录会停止当前会话设备的投递，其他设备和邮箱不受影响 |
+| 浏览器通知 | 在支持 Web Push 的浏览器中主动开启。每个账号最多登记 10 台设备，每个会话绑定一台。退出登录或会话过期后，本机停止接收新推送，其他有效会话和邮箱不受影响。重新登录后可在「接收设置」中再次开启 |
 | 邮件 | 需要站点配置 SMTP、用户验证邮箱并主动开启邮件提醒。邮箱登录本身不会订阅邮件 |
 | [私人日历](http://localhost:8080/subscriptions/calendar) | 点头像进入「私人日历」，生成地址后点「打开系统日历」并在客户端确认。链接可重置、撤销，持有者可读取该日历。刷新频率由客户端决定 |
 
@@ -199,6 +199,7 @@ docker compose exec gentian /app/gentian admin-token
 - `BIND_ADDRESS` 和 `PORT` 控制宿主机映射，默认 `127.0.0.1:8080`。修改端口时同步修改直接访问的 `PUBLIC_URL`。自设 `ADMIN_TOKEN` 时使用至少 24 个随机字符。建议限制管理页面和管理 API 的外部访问，并在反向代理访问日志中隐藏 `/cal/` 后的凭证。
 - 首次在后台保存前，邮件服务读取可选的 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD` 和 `SMTP_FROM`。保存后以后台配置为准，停用和重启也不会回退。后台不会修改部署文件。网页配置的服务器默认只连接公网地址，内网中继需在部署环境中明确指定相同的主机和端口。
 - `VAPID_CONTACT` 可设置为维护者邮箱（不加 `mailto:`）或 HTTPS 联系页。浏览器推送密钥首次启动自动生成。
+- Web Push 默认接受 `fcm.googleapis.com`、`updates.push.services.mozilla.com`、`*.push.apple.com` 和 `*.notify.windows.com` 的 HTTPS 地址。注册和投递时都会检查，名单外的旧地址也会停止投递。若要支持其他服务商，请先核实服务商，再用 `WEB_PUSH_EXTRA_HOSTS` 填写可信的完整主机名，多个用逗号分隔，不支持通配符、协议、端口或路径。
 ### 存储和备份
 
 容器以 `10001:10001` 运行。程序和前端资源只读，唯一持久挂载为 `gentian-data:/data`。可在[运行看板](http://localhost:8080/admin)查看数据根目录、数据库大小、图片数和占用。

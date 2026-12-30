@@ -77,7 +77,7 @@ func TestSMTPConfiguration(t *testing.T) {
 	if request() != 200 || len(sent) != 1 || !strings.Contains(sent[0], "验证码") {
 		t.Fatal("OTP did not use current SMTP")
 	}
-	storageExec(t, a.db, "INSERT INTO accounts(id,email,prefs) VALUES('x','person@example.org','{}')")
+	storageExec(t, a.db, `INSERT INTO accounts(id,email,prefs) VALUES('x','person@example.org','{"email":true}')`)
 	target := target{uid: "x", id: "email", data: "person@example.org"}
 	ev := Event{ID: "sample", Game: "ys", Title: "风之歌与花之名", Start: "2027-01-06T10:00:00+08:00"}
 	notice := notification{path: eventPath(ev.ID), email: func() mailContent { return changeMail(Event{}, ev) }}
@@ -85,6 +85,12 @@ func TestSMTPConfiguration(t *testing.T) {
 	if len(sent) != 2 || !strings.Contains(sent[1], "新增日程") || !strings.Contains(sent[1], ev.Title) {
 		t.Fatal("reminder did not use current SMTP")
 	}
+	storageExec(t, a.db, "UPDATE accounts SET prefs='{}' WHERE id='x'")
+	a.deliver(t.Context(), target, "unsubscribed", notice)
+	if len(sent) != 2 || sqlCount(t, a, "deliveries WHERE id='unsubscribed'") != 0 {
+		t.Fatal("queued mail sent after opt-out")
+	}
+	storageExec(t, a.db, `UPDATE accounts SET prefs='{"email":true}' WHERE id='x'`)
 	c.Revision++
 	c.Enabled = false
 	if call(a, "PUT", "admin/smtp", pack(c), a.admin).Code != 200 || request() != 503 {

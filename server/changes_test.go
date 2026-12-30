@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -54,9 +51,10 @@ func mailingList(t *testing.T, a *App, id string) Prefs {
 			t.Fatal(e)
 		}
 	}
-	if _, e := a.db.Exec("INSERT INTO paused_notifications VALUES('paused');INSERT INTO devices(id,uid,body) VALUES('browser','fan','test')"); e != nil {
+	if _, e := a.db.Exec("INSERT INTO paused_notifications VALUES('paused')"); e != nil {
 		t.Fatal(e)
 	}
+	addTestDevice(t, a, "fan", "browser", "test")
 	return p
 }
 func TestOfficialChangeLifecycle(t *testing.T) {
@@ -278,27 +276,12 @@ func TestPushChangeCoalescing(t *testing.T) {
 	a := testApp(t)
 	d := notice()
 	first := runNotice(t, a, d)
-	key, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	subscription := pack(map[string]any{
-		"endpoint": "https://push.example.org/local-test",
-		"keys": map[string]string{
-			"auth":   base64.RawURLEncoding.EncodeToString(random(16)),
-			"p256dh": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
-		},
-	})
-	if _, err = a.db.Exec("INSERT INTO accounts(id,created,prefs) VALUES('u',unixepoch(),?)", pack(Prefs{Overrides: map[string]bool{first.ID: true}})); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = a.db.Exec("INSERT INTO devices(id,uid,body) VALUES('test','u',?)", a.seal(subscription)); err != nil {
-		t.Fatal(err)
-	}
+	c := testPlayer(t, a, "u", Prefs{Overrides: map[string]bool{first.ID: true}})
+	enablePush(t, a, c, "local-test")
 	deliveries := 0
-	a.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+	a.pushClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		deliveries++
-		if r.URL.Host != "push.example.org" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("Authorization") == "" {
+		if r.URL.Host != "fcm.googleapis.com" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("Authorization") == "" {
 			t.Fatal("push transport")
 		}
 		return reply(201, ""), nil

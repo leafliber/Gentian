@@ -44,10 +44,10 @@ func TestManagementAPI(t *testing.T) {
 	}
 	run("PUT", "games/ys", `{"paused":false}`, 200)
 	if _, e := a.db.Exec(`INSERT INTO accounts(id,created,email,calendar,prefs) VALUES('u1',123,'player@example.org','secret-cal','{"games":{"ys":{"types":["event"]}},"email":true}'),('u2',234,NULL,NULL,'{}');
- INSERT INTO passkeys(id,uid,body) VALUES('secret-key','u1','secret-data');
- INSERT INTO devices(id,uid,body) VALUES('secret-device','u1','secret-push');`); e != nil {
+ INSERT INTO passkeys(id,uid,body) VALUES('secret-key','u1','secret-data');`); e != nil {
 		t.Fatal(e)
 	}
+	addTestDevice(t, a, "u1", "secret-device", "secret-push")
 	run("PUT", "users/missing/notifications", `{"paused":true}`, 404)
 	run("PUT", "users/u1/notifications", `{"paused":true}`, 200)
 	for _, q := range []string{"?channel=paused", "?channel=email", "?channel=push", "?channel=calendar", "?q=player%40example.org"} {
@@ -112,10 +112,10 @@ func TestPausedDispatch(t *testing.T) {
 	if _, e := a.process(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := a.db.Exec(`INSERT INTO accounts(id,email,created,prefs) VALUES ('demo','demo@example.test',unixepoch(),'{"games":{"ys":{"types":["event"],"before":15}},"email":true}');
- INSERT INTO devices(id,uid,body) VALUES('device','demo','not-configured')`); e != nil {
+	if _, e := a.db.Exec(`INSERT INTO accounts(id,email,created,prefs) VALUES ('demo','demo@example.test',unixepoch(),'{"games":{"ys":{"types":["event"],"before":15}},"email":true}');`); e != nil {
 		t.Fatal(e)
 	}
+	addTestDevice(t, a, "demo", "device", "not-configured")
 	for _, paused := range []bool{true, false} {
 		if call(a, "PUT", "admin/users/demo/notifications", pack(map[string]bool{"paused": paused}), a.admin).Code != 200 {
 			t.Fatal("pause failed")

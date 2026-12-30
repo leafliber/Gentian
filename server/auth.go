@@ -96,9 +96,6 @@ func (a *App) newSession(old, uid string) (string, error) {
 		return "", err
 	}
 	defer t.Rollback()
-	if _, err = t.Exec("DELETE FROM devices WHERE session=?", old); err != nil {
-		return "", err
-	}
 	if _, err = t.Exec("DELETE FROM sessions WHERE id=?", old); err != nil {
 		return "", err
 	}
@@ -120,12 +117,7 @@ func (a *App) verified(w http.ResponseWriter, raw string, err error) {
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
-	id := signed(r, "session")
-	_, e := a.db.Exec("DELETE FROM devices WHERE session=?", id)
-	if internal(w, e) {
-		return
-	}
-	_, e = a.db.Exec("DELETE FROM sessions WHERE id=?", id)
+	_, e := a.db.Exec("DELETE FROM sessions WHERE id=?", signed(r, "session"))
 	if internal(w, e) {
 		return
 	}

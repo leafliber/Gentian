@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -333,26 +330,17 @@ func TestCodeImageVerificationAndCache(t *testing.T) {
 func TestCodePushAndOldImports(t *testing.T) {
 	a := testApp(t)
 	at := now()
-	key, e := ecdh.P256().GenerateKey(rand.Reader)
-	if e != nil {
-		t.Fatal(e)
-	}
-	device := pack(map[string]any{"endpoint": "https://push.example.org/local-test", "keys": map[string]string{"auth": base64.RawURLEncoding.EncodeToString(random(16)), "p256dh": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}})
 	p := Prefs{Games: map[string]Rule{"ys": {Types: []string{}, Codes: &codeRule{Mode: "each", Deadline: true}}}}
-	if _, e = a.db.Exec("INSERT INTO accounts(id,created,prefs) VALUES('u',unixepoch(),?)", pack(p)); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = a.db.Exec("INSERT INTO devices(id,uid,body) VALUES('dev','u',?)", a.seal(device)); e != nil {
-		t.Fatal(e)
-	}
+	c := testPlayer(t, a, "u", p)
+	enablePush(t, a, c, "local-test")
 	all, e := targets(a.db)
 	if e != nil {
 		t.Fatal(e)
 	}
 	calls := 0
-	a.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+	a.pushClient.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
 		calls++
-		if req.URL.Host != "push.example.org" || req.Header.Get("Content-Encoding") != "aes128gcm" {
+		if req.URL.Host != "fcm.googleapis.com" || req.Header.Get("Content-Encoding") != "aes128gcm" {
 			t.Fatal("push transport")
 		}
 		return reply(201, ""), nil

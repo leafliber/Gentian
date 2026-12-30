@@ -77,14 +77,7 @@ func reminders(ev Event, r Rule, at time.Time) []due {
 }
 func (a *App) deliverLoop(ctx context.Context) {
 	for ctx.Err() == nil {
-		a.db.Exec("DELETE FROM challenges WHERE expires<=?", now())
-		a.db.Exec("DELETE FROM limits WHERE expires<=?", now())
-		a.db.Exec("DELETE FROM sessions WHERE expires<=?", now())
-		a.db.Exec("DELETE FROM deliveries WHERE ts<?", now()-86400*15)
-		a.db.Exec("DELETE FROM subscription_changes WHERE at<?", now()-changeLifetime)
-		a.db.Exec("DELETE FROM recent_changes WHERE at<?", now()-86400)
-		a.db.Exec("DELETE FROM task_progress WHERE ends<?", now()-86400*90)
-		a.pruneAssistants()
+		a.pruneExpired()
 		a.dispatch(ctx)
 		select {
 		case <-ctx.Done():
@@ -92,6 +85,18 @@ func (a *App) deliverLoop(ctx context.Context) {
 		case <-time.After(30 * time.Second):
 		}
 	}
+}
+
+func (a *App) pruneExpired() {
+	at := now()
+	a.db.Exec("DELETE FROM challenges WHERE expires<=?", at)
+	a.db.Exec("DELETE FROM limits WHERE expires<=?", at)
+	a.db.Exec("DELETE FROM sessions WHERE expires<=?", at)
+	a.db.Exec("DELETE FROM deliveries WHERE ts<?", at-86400*15)
+	a.db.Exec("DELETE FROM subscription_changes WHERE at<?", at-changeLifetime)
+	a.db.Exec("DELETE FROM recent_changes WHERE at<?", at-86400)
+	a.db.Exec("DELETE FROM task_progress WHERE ends<?", at-86400*90)
+	a.pruneAssistants()
 }
 
 type target struct {
@@ -102,7 +107,7 @@ type target struct {
 const recipients = `SELECT id,'email',email,prefs FROM accounts
  WHERE CASE WHEN email IS NOT NULL AND json_valid(prefs) THEN json_extract(prefs,'$.email') END=1
  AND id NOT IN (SELECT uid FROM paused_notifications)
- UNION ALL SELECT d.uid,d.id,d.body,a.prefs FROM devices d JOIN accounts a ON a.id=d.uid WHERE d.uid NOT IN (SELECT uid FROM paused_notifications)`
+ UNION ALL SELECT d.uid,d.id,d.body,a.prefs FROM active_devices d JOIN accounts a ON a.id=d.uid WHERE d.uid NOT IN (SELECT uid FROM paused_notifications)`
 
 func targets(q queryer) ([]target, error) {
 	rows, e := q.Query(recipients)
@@ -201,12 +206,29 @@ type notification struct {
 	email func() mailContent
 }
 
+// Revalidate the destination and claim the attempt in one statement. A
+// queued job cannot claim a stale session, a replacement device or an email
+// address that has been changed or disabled since the sweep.
+const claimDeliverySQL = `INSERT INTO deliveries(id,uid,channel,ts,attempts,retry,done)
+ SELECT ?1,?2,?3,unixepoch(),1,unixepoch()+90,0
+ WHERE NOT EXISTS(SELECT 1 FROM paused_notifications WHERE uid=?2)
+ AND CASE WHEN ?3='email' THEN EXISTS(
+   SELECT 1 FROM accounts WHERE id=?2 AND email=?4 AND json_extract(prefs,'$.email')=1)
+ ELSE EXISTS(
+   SELECT 1 FROM active_devices WHERE id=?3 AND uid=?2 AND body=?4 AND retry<=unixepoch())
+ END
+ ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,retry=excluded.retry
+ WHERE done=0 AND retry<=unixepoch() AND attempts<3`
+
 func (a *App) deliver(ctx context.Context, t target, key string, n notification) {
+	if ctx.Err() != nil {
+		return
+	}
 	smtp := a.smtp.Load()
 	if t.id == "email" && !smtp.Enabled {
 		return // Do not consume delivery attempts while email is paused.
 	}
-	res, e := a.db.Exec(`INSERT INTO deliveries VALUES(?,?,?,?,1,?,0) ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,retry=excluded.retry WHERE done=0 AND retry<=? AND attempts<3`, key, t.uid, t.id, now(), now()+90, now())
+	res, e := a.db.ExecContext(ctx, claimDeliverySQL, key, t.uid, t.id, t.data)
 	if e != nil {
 		return
 	}
@@ -215,33 +237,34 @@ func (a *App) deliver(ctx context.Context, t target, key string, n notification)
 		return
 	}
 	if t.id == "email" {
-		var email string
-		if a.db.QueryRow("SELECT email FROM accounts WHERE id=?", t.uid).Scan(&email) != nil || email != t.data {
-			return
-		}
-		e = a.sendMail(ctx, *smtp, email, n.path, n.email())
+		e = a.sendMail(ctx, *smtp, t.data, n.path, n.email())
 	} else {
-		var current string
 		var sub webpush.Subscription
-		if a.db.QueryRow("SELECT body FROM devices WHERE id=? AND uid=?", t.id, t.uid).Scan(&current) != nil || current != t.data {
-			return
-		}
-		raw, e1 := a.unseal(t.data)
-		if e1 != nil || json.Unmarshal([]byte(raw), &sub) != nil {
+		raw, err := a.unseal(t.data)
+		if err != nil || json.Unmarshal([]byte(raw), &sub) != nil || !a.validPushEndpoint(sub.Endpoint) {
 			return
 		}
 		result, err := webpush.SendNotificationWithContext(ctx, []byte(pack(map[string]string{"title": n.title, "body": n.body, "url": a.origin + n.path, "tag": key})), &sub, &webpush.Options{
-			TTL: 300, HTTPClient: a.client, Subscriber: env("VAPID_CONTACT", a.origin), VAPIDPrivateKey: a.vapidPriv, VAPIDPublicKey: a.vapidPub,
+			TTL: 300, HTTPClient: a.pushClient, Subscriber: env("VAPID_CONTACT", a.origin), VAPIDPrivateKey: a.vapidPriv, VAPIDPublicKey: a.vapidPub,
 		})
-		if err != nil {
-			return
+		status := 0
+		if err == nil {
+			result.Body.Close()
+			status = result.StatusCode
 		}
-		result.Body.Close()
-		if result.StatusCode == 404 || result.StatusCode == 410 {
-			a.db.Exec("DELETE FROM devices WHERE id=?", t.id)
-		}
-		if result.StatusCode/100 != 2 {
+		// A late response must never remove or penalize a newer registration.
+		switch {
+		case status == 404 || status == 410:
+			a.db.Exec("DELETE FROM devices WHERE id=? AND uid=? AND body=?", t.id, t.uid, t.data)
 			return
+		case status/100 != 2:
+			if ctx.Err() == nil {
+				a.db.Exec(`UPDATE devices SET failures=min(failures+1,4),
+					retry=unixepoch()+min(30 << failures,300) WHERE id=? AND uid=? AND body=?`, t.id, t.uid, t.data)
+			}
+			return
+		default:
+			a.db.Exec("UPDATE devices SET failures=0,retry=0 WHERE id=? AND uid=? AND body=? AND failures>0", t.id, t.uid, t.data)
 		}
 	}
 	if e == nil {

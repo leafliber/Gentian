@@ -90,7 +90,7 @@
 | --- | --- |
 | `GET /me/changes` | 当前账号近 30 天未读变动，最多 50 条，字段与公开变动相同，但 `id` 仅用于个人已读操作。过滤未订阅和已完成的事件 |
 | `PUT /me/changes` | 提交 `{"ids":[3,5],"seen":true}` 标为已读，`false` 撤销。最多 50 项，只更新当前账号仍匹配的记录，不修改订阅修订号。连续变动会更换记录 ID，旧请求不影响新记录 |
-| `POST /me/push` | 发送 `PushSubscription.toJSON()` 中的 `endpoint` 与 `keys`，绑定本会话设备 |
+| `POST /me/push` | 发送 `PushSubscription.toJSON()` 中的 `endpoint` 与 `keys`，替换本会话的设备。无效密钥或不支持的推送服务返回 400。每个账号最多登记 10 台有效设备，超限新增返回 409。会话过期或退出登录后停止投递并清理绑定 |
 | `DELETE /me/push` | 停用本会话设备 |
 | `PUT /me/calendars` | 缺失时签发，否则复用当前私人链接，返回 `{"calendar":"…"}` |
 | `POST /me/calendars` | 显式轮换私人链接，原链接立即失效，返回 `{"calendar":"…"}` |

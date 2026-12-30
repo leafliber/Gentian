@@ -340,7 +340,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	case "calendar":
 		clause += " AND calendar IS NOT NULL"
 	case "push":
-		clause += " AND EXISTS(SELECT 1 FROM devices WHERE uid=a.id)"
+		clause += " AND EXISTS(SELECT 1 FROM active_devices WHERE uid=a.id)"
 	case "paused":
 		clause += " AND a.id IN (SELECT uid FROM paused_notifications)"
 	}
@@ -368,7 +368,7 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, e := tx.Query(activityGroups+`SELECT a.id,coalesce(a.email,''),a.created,a.prefs,a.calendar IS NOT NULL,
- (SELECT count(*) FROM passkeys WHERE uid=a.id),(SELECT count(*) FROM devices WHERE uid=a.id),
+ (SELECT count(*) FROM passkeys WHERE uid=a.id),(SELECT count(*) FROM active_devices WHERE uid=a.id),
  coalesce((SELECT max(created) FROM sessions WHERE uid=a.id AND expires>unixepoch()),0),
  EXISTS(SELECT 1 FROM paused_notifications WHERE uid=a.id),
  t.band,t.observed_since,t.last_login,t.last_active,t.last_calendar,t.last_assistant,t.idle_since`+

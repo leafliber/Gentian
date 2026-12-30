@@ -39,7 +39,7 @@ func TestMuteKeepsCalendarsAndPersonalChanges(t *testing.T) {
 func TestSubscriptionAccountGuardAndOtherDevices(t *testing.T) {
 	a := testApp(t)
 	c := testPlayer(t, a, "player", Prefs{})
-	storageExec(t, a.db, "INSERT INTO devices VALUES(?,?,?,?,?)", "other", "player", "body", "different-session", now())
+	addTestDevice(t, a, "player", "other", "body")
 	body := `{"revision":0,"prefs":{"muted":{"event":true}}}`
 	for _, uid := range []string{"stale", "player"} {
 		r := httptest.NewRequest("PUT", "/api/v1/me/subscriptions", strings.NewReader(body))

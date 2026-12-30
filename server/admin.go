@@ -227,7 +227,7 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 	var calls, inputs, outputs, total, documents, users, calendars, mail, push, paused int
 	e = a.db.QueryRow(`SELECT (SELECT count(*) FROM events),(SELECT count(*) FROM docs),
 	 count(*),count(calendar),count(*) FILTER(WHERE json_extract(prefs,'$.email')=1),
-	 (SELECT count(DISTINCT uid) FROM devices),(SELECT count(*) FROM paused_notifications) FROM accounts`).Scan(&total, &documents, &users, &calendars, &mail, &push, &paused)
+	 (SELECT count(DISTINCT uid) FROM active_devices),(SELECT count(*) FROM paused_notifications) FROM accounts`).Scan(&total, &documents, &users, &calendars, &mail, &push, &paused)
 	if internal(w, e) {
 		return
 	}

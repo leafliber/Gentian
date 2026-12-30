@@ -15,6 +15,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      WEB_PUSH_EXTRA_HOSTS: ${WEB_PUSH_EXTRA_HOSTS:-}
       VAPID_CONTACT: ${VAPID_CONTACT:-}
     volumes:
       - gentian-data:/data

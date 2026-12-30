@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ecdh"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -128,8 +129,8 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		var revision, push int
 		var paused, assistantConnected, otherPush bool
 		e := a.db.QueryRow(`SELECT coalesce(email,''),prefs,rev,coalesce(calendar,''),
-		EXISTS(SELECT 1 FROM devices WHERE uid=? AND session=?),
-		EXISTS(SELECT 1 FROM devices WHERE uid=accounts.id AND session<>?),
+		EXISTS(SELECT 1 FROM active_devices WHERE uid=? AND session=?),
+		EXISTS(SELECT 1 FROM active_devices WHERE uid=accounts.id AND session<>?),
 		EXISTS(SELECT 1 FROM paused_notifications WHERE uid=accounts.id),
 		EXISTS(SELECT 1 FROM assistant_grants WHERE uid=accounts.id AND audience=? AND connected=1 AND expires>?)
 		FROM accounts WHERE id=?`, id, signed(r, "session"), signed(r, "session"), a.origin+"/mcp", now(), id).
@@ -234,6 +235,23 @@ func (a *App) savePrefs(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"revision": revision, "calendar": address})
 	}
 }
+
+const maxPushDevices = 10
+
+// Accept only push services, including when reading previously saved endpoints.
+// Additional operator-approved services are exact hosts, never user patterns.
+func (a *App) validPushEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || len(endpoint) > 4096 || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != u.Hostname() || strings.Contains(endpoint, "#") {
+		return false
+	}
+	host := strings.ToLower(u.Host)
+	if host == "fcm.googleapis.com" || host == "updates.push.services.mozilla.com" || slices.Contains(a.extraPushHosts, host) {
+		return true
+	}
+	return strings.HasSuffix(host, ".push.apple.com") || strings.HasSuffix(host, ".notify.windows.com")
+}
+
 func (a *App) push(w http.ResponseWriter, r *http.Request) {
 	uid := a.require(w, r)
 	if uid == "" {
@@ -243,27 +261,45 @@ func (a *App) push(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &sub) {
 		return
 	}
-	u, e := url.Parse(sub.Endpoint)
 	auth, e1 := base64.RawURLEncoding.DecodeString(strings.TrimRight(sub.Keys.Auth, "="))
 	pk, e2 := base64.RawURLEncoding.DecodeString(strings.TrimRight(sub.Keys.P256dh, "="))
-	if e != nil || len(sub.Endpoint) > 4096 || u.Hostname() == "" || u.Scheme != "https" || u.User != nil || u.Port() != "" || e1 != nil || e2 != nil || len(auth) != 16 || len(pk) != 65 {
-		fail(w, 400, "无效的浏览器推送地址")
+	_, e3 := ecdh.P256().NewPublicKey(pk)
+	if !a.validPushEndpoint(sub.Endpoint) || e1 != nil || len(auth) != 16 || e2 != nil || e3 != nil {
+		fail(w, 400, "无效或暂不支持的浏览器推送地址")
 		return
 	}
-	t, e := a.db.Begin()
-	if internal(w, e) {
-		return
-	}
-	defer t.Rollback()
-	_, e = t.Exec("DELETE FROM devices WHERE session=?", signed(r, "session"))
-	if internal(w, e) {
-		return
-	}
-	_, e = t.Exec("INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?)", digest(sub.Endpoint), uid, a.seal(pack(sub)), signed(r, "session"), now())
-	if !internal(w, e) && !internal(w, t.Commit()) {
+	if !authFailed(w, a.saveDevice(uid, signed(r, "session"), sub)) {
 		respond(w, true)
 	}
 }
+
+func (a *App) saveDevice(uid, session string, sub webpush.Subscription) error {
+	t, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	id := digest(sub.Endpoint)
+	var count int
+	// Replacing this browser or moving the same endpoint doesn't add a device.
+	if err = t.QueryRow("SELECT count(*) FROM active_devices WHERE uid=? AND session<>? AND id<>?", uid, session, id).Scan(&count); err != nil {
+		return err
+	}
+	if count >= maxPushDevices {
+		return authFailure{409, "已达推送设备上限，请先在其他设备关闭推送"}
+	}
+	// The session may have expired or been revoked while the body was read.
+	res, err := t.Exec(`INSERT OR REPLACE INTO devices(id,uid,body,session,created)
+	 SELECT ?,uid,?,id,unixepoch() FROM sessions WHERE id=? AND uid=? AND expires>unixepoch()`, id, a.seal(pack(sub)), session, uid)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return authFailure{401, "请重新登录后再继续"}
+	}
+	return t.Commit()
+}
+
 func (a *App) unpush(w http.ResponseWriter, r *http.Request) {
 	uid := a.require(w, r)
 	if uid == "" {
