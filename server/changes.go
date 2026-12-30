@@ -80,7 +80,7 @@ func (p Prefs) wantsChange(ev Event) bool {
 	// A withdrawal refers to an existing subscription, even when no new time is known.
 	ev.Tentative = false
 	_, ok := p.match(ev)
-	return ok && !p.MuteChanges && !p.completed(ev)
+	return ok && !p.MuteChanges && !p.completed(ev) && !p.muted(ev)
 }
 
 // Capture the audience and the revision in the publication transaction. Only

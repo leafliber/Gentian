@@ -7,11 +7,13 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Clock3,
   Copy,
   Gift,
   Plus,
   RefreshCw,
-  Clock3,
+  Sparkles,
+  X,
 } from '@lucide/vue'
 import { api, dayOf, errMessage, eventTitle, eventStage, labels, localDay, type Item } from './api'
 import {
@@ -41,8 +43,10 @@ import {
   shortName,
   subscribedGames,
   toast,
+  useAssistantInvite,
 } from './store'
 import { codeExpiry } from './codes'
+import { assistantInvitePath, weeklyExample } from './assistant'
 import { newSubscription } from './setup'
 import { useRedemption } from './redemption'
 import HeroCarousel from './HeroCarousel.vue'
@@ -80,6 +84,8 @@ const emptyAccount = computed(
     !personalDrops.value.length &&
     !Object.values(me.value.prefs.overrides).some(Boolean),
 )
+const assistantPath = computed(() => assistantInvitePath(me.value))
+const { inviteDismissed, dismissInvite } = useAssistantInvite()
 const crowded = computed(() => cluster(available.value, props.now))
 const groupKey = ref('')
 const group = computed(() => focus.value.today.find((n) => n.key === groupKey.value))
@@ -315,6 +321,19 @@ function markRead(ids: number[], seen = true) {
       @all="openDeadlines"
     />
     <TaskList mode="home" />
+  </template>
+  <aside v-if="assistantPath && !inviteDismissed" class="panel assistant-invite" aria-label="AI 订阅">
+    <a :href="assistantPath" @click.prevent="go(assistantPath)">
+      <Sparkles aria-hidden="true" />
+      <h3>用你喜欢的 AI 订阅游戏提醒</h3>
+      <small>“{{ weeklyExample.text }}”</small>
+      <span class="inline link">{{ me?.id ? '连接助手' : '看看怎么用' }} <ArrowRight /></span>
+    </a>
+    <button aria-label="本次浏览不再提示 AI 订阅" title="本次浏览不再提示" @click="dismissInvite">
+      <X />
+    </button>
+  </aside>
+  <template v-if="!emptyAccount">
     <p v-if="issue" role="status">
       日程变动暂时无法加载。<button class="link" @click="refreshChanges">重试</button>
     </p>

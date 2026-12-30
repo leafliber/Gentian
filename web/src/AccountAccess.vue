@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { ArrowLeft, ArrowRight, CalendarDays, BellRing, Gamepad2 } from '@lucide/vue'
-import { busy, go, me, tab, toast, page, routeSearch } from './store'
+import { busy, go, me, toast, page, routeSearch } from './store'
 import { calendarPage, newSubscription } from './setup'
 import Login from './Login.vue'
 
@@ -24,8 +24,10 @@ onMounted(() => {
 })
 function verified() {
   if (mode !== 'login') {
-    go('/subscriptions', true)
-    tab.value = bind === 'bind' && next === 'mail' ? 'manage' : 'keys'
+    go(
+      bind === 'bind' && next === 'mail' ? '/subscriptions?tab=channels' : '/subscriptions?tab=keys',
+      true,
+    )
     toast(
       mode === 'add'
         ? '已添加通行密钥'

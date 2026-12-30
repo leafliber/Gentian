@@ -1,6 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allScopes, installPrompt, describeBriefing, granted, jobPrompt } from '../src/assistant.ts'
+import {
+  allScopes,
+  assistantInvitePath,
+  installPrompt,
+  describeBriefing,
+  granted,
+  jobPrompt,
+} from '../src/assistant.ts'
+
+test('the home invitation opens the weekly example without prompting connected or unknown accounts', () => {
+  assert.equal(assistantInvitePath(), '')
+  assert.equal(assistantInvitePath({ id: '' }), '/skills/gentian?example=weekly')
+  assert.equal(
+    assistantInvitePath({ id: 'alice', assistantConnected: false }),
+    '/subscriptions/ai?example=weekly',
+  )
+  assert.equal(assistantInvitePath({ id: 'alice', assistantConnected: true }), '')
+  assert.equal(assistantInvitePath({ id: 'alice' }), '')
+})
 
 test('existing task permission stays independent from optional writes', () => {
   assert.deepEqual(granted({ writable: false, writes: [] }), [])

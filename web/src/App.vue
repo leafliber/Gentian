@@ -4,7 +4,6 @@ import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import {
   ArrowRight,
   Bell,
-  BellPlus,
   CalendarDays,
   Check,
   Clock3,
@@ -36,6 +35,15 @@ import {
   me,
   items,
   loadMe,
+  canLeave,
+  normalizeUser,
+  accountEpoch,
+  sessionEnded,
+  activeChannels,
+  pushSupported,
+  pushAllowed,
+  sources,
+  toggleMuted,
   availableGames,
   go,
   tab,
@@ -64,6 +72,16 @@ import {
   page,
 } from './store'
 import { newSubscription, loginPage, calendarPage, gameSetup, setEventReminder } from './setup'
+import {
+  eventOverride,
+  isMuted,
+  reminderPlan,
+  localReminder,
+  setMuted,
+  ruleTime,
+  emptyGameRule,
+} from './subscriptions'
+import EventAction from './EventAction.vue'
 import CodeCard from './CodeCard.vue'
 import { hasCodes } from './codes'
 import Mine from './Mine.vue'
@@ -80,10 +98,21 @@ import SubscriptionCalendar from './SubscriptionCalendar.vue'
 
 const subscriptions = computed(() => page.value.startsWith('/subscriptions'))
 const access = computed(() => page.value === loginPage || (page.value === calendarPage && !me.value?.id))
-const managing = computed(() => page.value === '/subscriptions' && !!me.value?.id)
+const managing = computed(
+  () =>
+    ['/subscriptions', '/subscriptions/tasks', '/subscriptions/ai'].includes(page.value) &&
+    !!me.value?.id,
+)
 const isSetup = computed(() => page.value === newSubscription)
 watch([me, page], () => {
-  if (page.value === '/subscriptions' && me.value && !me.value.id) go(newSubscription, true)
+  if (
+    page.value === '/subscriptions' &&
+    me.value &&
+    !me.value.id &&
+    !sessionEnded.value &&
+    tab.value === 'manage'
+  )
+    go(newSubscription, true)
 })
 
 const routes = {
@@ -100,7 +129,7 @@ const game = ref(''),
   query = ref(''),
   visible = ref(8)
 const time = ref(Date.now())
-const codeIssue = ref(false)
+
 const pending = computed(() =>
   me.value ? pendingCodes(personalDrops.value, marks.value, time.value) : [],
 )
@@ -127,23 +156,17 @@ const alerts = computed(() =>
   items.value.filter((e) => match(e) && !e.tentative && !expired(e) && !completed(e)),
 )
 const schedule = computed(() => {
-  const list =
-    page.value === '/subscriptions'
-      ? [...alerts.value]
-      : items.value.filter((e) => {
-          if ((game.value && e.game !== game.value) || (type.value && e.kind !== type.value))
-            return false
-          if (
-            query.value &&
-            !(name(e.game) + e.title + (e.sourceTitle || '') + e.summary + labels[e.kind])
-              .toLowerCase()
-              .includes(query.value.toLowerCase())
-          )
-            return false
-          return (
-            !filter.value || relative(e) === filters[filter.value] || (filter.value === 3 && ending(e))
-          )
-        })
+  const list = items.value.filter((e) => {
+    if ((game.value && e.game !== game.value) || (type.value && e.kind !== type.value)) return false
+    if (
+      query.value &&
+      !(name(e.game) + e.title + (e.sourceTitle || '') + e.summary + labels[e.kind])
+        .toLowerCase()
+        .includes(query.value.toLowerCase())
+    )
+      return false
+    return !filter.value || relative(e) === filters[filter.value] || (filter.value === 3 && ending(e))
+  })
   const rank = (e: Item) => (expired(e) ? 2 : e.tentative ? 1 : 0)
   const edge = (e: Item) =>
     relative(e) === '即将开始' ? e.start : e.end || (relative(e) === '进行中' ? '9999' : e.start)
@@ -156,9 +179,10 @@ function reset() {
   filterOpen.value = false
 }
 function navigate(path: string) {
+  if (!go(path)) return false
   reset()
   finding.value = false
-  go(path)
+  return true
 }
 function chooseGame(id: string) {
   navigate(
@@ -167,21 +191,24 @@ function chooseGame(id: string) {
       (me.value?.id && !me.value.prefs.games[id] ? '&scope=all' : ''),
   )
 }
+let load = 0
 async function reload() {
+  const n = ++load
   try {
     const [g, e, d] = await Promise.all([
-      api<Game[]>('games'),
-      api<Item[]>('events'),
+      api<Game[]>('games').catch(() => null),
+      api<Item[]>('events').catch(() => null),
       api<CodeDrop[]>('code-drops').catch(() => null),
     ])
-    codeIssue.value = d === null
+    if (n !== load) return
+    sources.value = { games: !g, events: !e, codes: !d }
     if (d) drops.value = d
-    games.value = g
-    items.value = e
+    if (g) games.value = g
+    if (e) items.value = e
     if (modal.value === 'detail' && article.value) {
       const id = article.value.event.id
       const fresh = await api<Article>('events/' + id)
-      if (modal.value === 'detail' && article.value?.event.id === id) article.value = fresh
+      if (n === load && modal.value === 'detail' && article.value?.event.id === id) article.value = fresh
     }
   } catch (e) {
     error.value = errMessage(e)
@@ -202,6 +229,11 @@ function detail(id: string) {
 function addSubscription() {
   go(me.value?.id ? newSubscription : loginPage + '?next=new')
 }
+const detailPlan = computed(() =>
+  article.value && me.value?.id
+    ? reminderPlan(article.value.event, me.value.prefs, time.value, detailDrop.value, marks.value)
+    : undefined,
+)
 function remind(e: Item) {
   if (e.kind === 'code') {
     detail(e.id)
@@ -213,32 +245,54 @@ function remind(e: Item) {
   }
   if (busy.value) return
   const uid = me.value.id
+  const enabled = !match(e)
+  if (
+    !enabled &&
+    !confirm(
+      '取消关注「' +
+        eventTitle(e) +
+        '」？这条日程将从关注列表和订阅日历移除，仍可在全部日程中找到。只想停止提醒，可在详情中关闭此项提醒。',
+    )
+  )
+    return
   reminders.value = e.id
   run(async () => {
     const p = prefs()
-    const enabled = !match(e)
+    const override = eventOverride(e, p)
+    const muted = isMuted(e, p)
     setEventReminder(p, e, enabled)
     await savePrefs(p)
     if (me.value?.id !== uid) return
     modal.value = ''
+    if (!enabled) {
+      toast('已取消关注，从订阅日历移除', () => {
+        if (me.value?.id !== uid || match(e)) return
+        run(async () => {
+          const restored = prefs()
+          setEventReminder(restored, e, true)
+          if (override) restored.overrides[e.id] = true
+          if (muted) setMuted(e, restored, true)
+          await savePrefs(restored)
+          toast('已恢复关注')
+        })
+      })
+      return
+    }
+    const plan = reminderPlan(e, p, Date.now())
     toast(
-      !enabled
-        ? '已取消此项提醒'
-        : dateOnly(e)
-          ? '已加入日历订阅，暂无可提醒的具体时刻'
-          : me.value?.push || me.value?.prefs.email
-            ? '已添加提醒'
-            : '已添加到我的提醒，可在订阅管理开启通知',
-      !enabled
-        ? () => {
-            if (me.value?.id === uid && !match(e)) remind(e)
-          }
-        : undefined,
+      '已关注 · ' +
+        (me.value.notificationsPaused
+          ? '账号通知已暂停'
+          : !plan.at
+            ? plan.reason
+            : !activeChannels.value
+              ? '请在接收设置中开启通知'
+              : '预计' + localReminder(plan.at, Date.now()) + ' 通过' + activeChannels.value + '提醒'),
     )
   }).finally(() => (reminders.value = ''))
 }
 function focusSearch() {
-  if (page.value !== '/') navigate('/')
+  if (page.value !== '/' && !navigate('/')) return
   finding.value = true
   nextTick(() => search.value?.focus())
 }
@@ -249,10 +303,13 @@ function shortcut(e: KeyboardEvent) {
   }
 }
 function back() {
+  if (!canLeave(location.pathname + location.search)) {
+    history.pushState(null, '', page.value + routeSearch.value)
+    return
+  }
   page.value = location.pathname
   routeSearch.value = location.search
   error.value = ''
-  tab.value = 'manage'
   finding.value = false
   modal.value = ''
   reset()
@@ -268,28 +325,33 @@ function refreshAccount(event?: Event) {
   const current = me.value
   if (document.hidden || !current || (!event && Date.now() - accountChecked < 30000)) return
   accountChecked = Date.now()
+  pushAllowed.value = pushSupported() && Notification.permission === 'granted'
   const read = ++accountRead
   const previous = current.revision
+  const assistantConnected = current.assistantConnected
+  const previousPush = current.push
+  const previousCalendar = current.calendar
   const localMarks = JSON.stringify(current.codeMarks)
-  if (event && page.value === '/') time.value = Date.now()
+  if (event || subscriptions.value) time.value = Date.now()
   void api<User>('me')
     .then((fresh) => {
       if (me.value !== current || read !== accountRead) return
-      current.smtp = fresh.smtp
-      if (!current.id || fresh.id !== current.id || busy.value || current.revision !== previous) return
-      if (JSON.stringify(current.codeMarks) === localMarks) current.codeMarks = fresh.codeMarks
-      if (
-        fresh.revision > previous &&
-        fresh.prefs &&
-        ['/', '/calendar', '/codes', '/games', '/subscriptions', '/subscriptions/ai'].includes(
-          page.value,
-        )
-      ) {
-        fresh.prefs.games ??= {}
-        fresh.prefs.overrides ??= {}
-        current.prefs = fresh.prefs
-        current.revision = fresh.revision
+      if (busy.value || current.revision !== previous) return
+      if (fresh.id !== current.id) {
+        me.value = normalizeUser(fresh)
+        if (current.id) toast(fresh.id ? '登录账号已切换，已更新订阅' : '登录已失效，请重新登录')
+        return
       }
+      current.smtp = fresh.smtp
+      if (!current.id || fresh.revision < previous) return
+      const data = normalizeUser(fresh)
+      if (current.assistantConnected !== assistantConnected)
+        data.assistantConnected = current.assistantConnected
+      if (JSON.stringify(current.codeMarks) !== localMarks) data.codeMarks = current.codeMarks
+      if (fresh.revision === previous) data.prefs = current.prefs
+      if (current.push !== previousPush) data.push = current.push
+      if (current.calendar !== previousCalendar) data.calendar = current.calendar
+      Object.assign(current, data, { calendar: data.calendar || '' })
     })
     .catch(() => {}) // Keep the last known status on a transient outage.
 }
@@ -340,8 +402,7 @@ onUnmounted(() => {
   window.removeEventListener('popstate', back)
 })
 function accountTab(next: string) {
-  navigate('/subscriptions')
-  tab.value = next
+  navigate('/subscriptions?tab=' + next)
 }
 function closeSearch() {
   finding.value = false
@@ -369,38 +430,69 @@ function closeSearch() {
           ></a
         >
       </nav>
-      <div class="spacer"></div>
-      <button class="search" aria-label="搜索游戏或活动" @click="focusSearch">
-        <Search /><span>搜索游戏、活动</span><kbd>⌘ K</kbd>
-      </button>
-      <button v-if="me?.id" class="quiet bell" aria-label="我的提醒" @click="accountTab('alerts')">
-        <Bell />
-      </button>
-      <button
-        v-if="!isSetup && !access && (!me?.id || availableGames.length)"
-        class="primary create"
-        :disabled="busy"
-        aria-label="添加订阅"
-        @click="addSubscription"
-      >
-        <Plus /><span>添加订阅</span>
-      </button>
-      <button v-if="me?.id" class="avatar" aria-label="登录方式" @click="accountTab('keys')">
-        <UserRound />
-      </button>
-      <button
-        v-else-if="!isSetup && !access"
-        class="quiet signin"
-        :disabled="busy"
-        @click="go(loginPage)"
-      >
-        <UserRound />登录
-      </button>
+      <div class="head-tools">
+        <button class="search" aria-label="搜索游戏或活动" @click="focusSearch">
+          <Search /><span>搜索游戏、活动</span><kbd>⌘ K</kbd>
+        </button>
+        <button
+          v-if="me?.id"
+          class="quiet bell"
+          aria-label="关注日程"
+          title="关注日程"
+          @click="accountTab('alerts')"
+        >
+          <Bell />
+        </button>
+        <button
+          v-if="!isSetup && !access && !managing && (!me?.id || availableGames.length)"
+          class="primary create"
+          :disabled="busy"
+          aria-label="添加订阅"
+          @click="addSubscription"
+        >
+          <Plus /><span>添加订阅</span>
+        </button>
+        <button
+          v-if="me?.id"
+          class="avatar"
+          :aria-label="'账号与登录 · ' + (me.email || me.id.slice(0, 7))"
+          title="账号与登录"
+          @click="accountTab('keys')"
+        >
+          <UserRound />
+        </button>
+        <button
+          v-else-if="!isSetup && !access"
+          class="outline signin"
+          :disabled="busy"
+          @click="go(loginPage)"
+        >
+          <UserRound aria-hidden="true" />登录
+        </button>
+      </div>
     </div>
   </header>
   <main class="wrap">
     <div v-if="error && !modal && (!isSetup || !me || !started)" class="error bar" role="alert">
       {{ error }} <button class="quiet" @click="error = ''"><X /></button>
+    </div>
+    <div
+      v-if="started && (sources.games || sources.events || (sources.codes && subscriptions))"
+      class="bar error"
+      role="alert"
+    >
+      <span
+        >{{
+          [
+            sources.games && '游戏列表',
+            sources.events && '日程',
+            sources.codes && subscriptions && '兑换码',
+          ]
+            .filter(Boolean)
+            .join('、')
+        }}暂时无法更新，已加载的内容可能有变化。</span
+      >
+      <button class="link" :disabled="busy" @click="run(reload)">重试</button>
     </div>
     <div class="bar finding panel" v-if="finding">
       <Search /><input
@@ -432,7 +524,7 @@ function closeSearch() {
         v-else-if="page === '/codes'"
         :key="me.id"
         :now="time"
-        :issue="codeIssue"
+        :issue="sources.codes"
         @retry="run(reload)"
         @detail="detail"
       />
@@ -489,12 +581,14 @@ function closeSearch() {
         class="panel padded gate"
         v-else-if="
           !me.id &&
-          [
-            '/oauth/authorize',
-            '/subscriptions/confirm',
-            '/subscriptions/tasks',
-            '/subscriptions/ai',
-          ].includes(page)
+          (page === '/subscriptions' ||
+            (isSetup && sessionEnded) ||
+            [
+              '/oauth/authorize',
+              '/subscriptions/confirm',
+              '/subscriptions/tasks',
+              '/subscriptions/ai',
+            ].includes(page))
         "
       >
         <Login
@@ -506,16 +600,28 @@ function closeSearch() {
       </section>
       <AssistantReview
         v-else-if="page === '/oauth/authorize' || page === '/subscriptions/confirm'"
-        :key="page + routeSearch"
+        :key="page + routeSearch + accountEpoch"
       />
-      <Setup v-else-if="isSetup" :key="page + routeSearch" :now="time" />
-      <AccountAccess v-else-if="access" :key="page + routeSearch" />
-      <SubscriptionCalendar v-else-if="page === calendarPage" />
-      <Mine v-else :alert-count="alerts.length" />
+      <section
+        v-else-if="
+          isSetup &&
+          ((!games.length && sources.games) ||
+            (sources.codes && !drops.length && routeSearch.includes('drop=')) ||
+            (sources.events && !items.length && routeSearch.includes('remind=')))
+        "
+        class="panel empty"
+      >
+        <p>暂时无法读取订阅内容，请重试。</p>
+        <button class="link" @click="go('/subscriptions')">返回我的订阅</button>
+      </section>
+      <Setup v-else-if="isSetup" :key="page + routeSearch + accountEpoch" :now="time" />
+      <AccountAccess v-else-if="access" :key="page + routeSearch + accountEpoch" />
+      <SubscriptionCalendar v-else-if="page === calendarPage" :key="me.id" />
+      <Mine v-else :key="me.id" :now="time" :alerts="alerts" @detail="detail" @remind="remind" />
     </template>
-    <div v-if="(page === '/' && finding) || (managing && tab === 'alerts')" class="layout feed full">
+    <div v-if="page === '/' && finding" class="layout feed full">
       <section>
-        <div class="bar feedbar" v-if="page === '/'">
+        <div class="bar feedbar">
           <h2>搜索结果</h2>
           <div class="filters">
             <button v-for="(label, i) in filters" :class="{ chosen: filter === i }" @click="filter = i">
@@ -530,7 +636,7 @@ function closeSearch() {
             <SlidersHorizontal />筛选
           </button>
         </div>
-        <div class="bar inline-filter" v-if="page === '/' && (filterOpen || type || game)">
+        <div class="bar inline-filter" v-if="filterOpen || type || game">
           <SelectMenu label="按游戏筛选" v-model="game" :options="gameChoices" />
           <SelectMenu label="按类型筛选" v-model="type" :options="kindChoices" />
           <button class="link" @click="reset">重置</button>
@@ -570,19 +676,7 @@ function closeSearch() {
               }}</span
             >
           </button>
-          <button
-            class="ring"
-            v-if="!expired(e) && !e.tentative && !completed(e)"
-            :disabled="busy"
-            :aria-busy="reminders === e.id"
-            :class="{ chosen: match(e) }"
-            :aria-label="(match(e) ? '取消提醒 ' : '提醒我 ') + e.title"
-            @click="remind(e)"
-          >
-            <span v-if="reminders === e.id" class="spinner" /><Bell v-else-if="match(e)" /><BellPlus
-              v-else
-            />
-          </button>
+          <EventAction :item="e" :now="time" :expired="expired(e)" compact @remind="remind" />
         </article>
         <button v-if="visible < schedule.length" class="wide outline more" @click="visible += 12">
           查看更多 · 还有 {{ schedule.length - visible }} 项
@@ -590,13 +684,7 @@ function closeSearch() {
         <div class="empty panel" v-if="!schedule.length">
           <CalendarDays />
           <p>
-            {{
-              !started || !items.length
-                ? '正在同步官方公告，请稍后刷新'
-                : page === '/subscriptions'
-                  ? '当前没有待提醒的日程'
-                  : '没有符合条件的日程'
-            }}
+            {{ !started || !items.length ? '正在同步官方公告，请稍后刷新' : '没有符合条件的日程' }}
           </p>
           <button class="link" @click="!items.length ? reload() : navigate('/calendar?scope=all')">
             {{ items.length ? '浏览全部日程' : '刷新日程' }}
@@ -642,6 +730,34 @@ function closeSearch() {
         <p v-else-if="article.event.start.length === 10 || article.event.end.length === 10">
           仅在官方明确具体时刻的一端发送定时提醒。
         </p>
+        <div
+          v-if="
+            me?.id &&
+            article.event.kind !== 'code' &&
+            match(article.event) &&
+            !expired(article.event) &&
+            !article.event.tentative
+          "
+          class="detail-notices"
+        >
+          <b>{{ eventOverride(article.event, me.prefs) ? '单独关注' : '来自游戏订阅' }}</b>
+          <small v-if="detailPlan?.at"
+            >预计{{ localReminder(detailPlan.at, time) }} ·
+            {{ activeChannels || (me.notificationsPaused ? '通知已暂停' : '未开启通知') }}</small
+          >
+          <small v-else>{{ detailPlan?.reason }}</small>
+          <small v-if="!dateOnly(article.event)">{{
+            ruleTime(me.prefs.games[article.event.game] ?? emptyGameRule())
+          }}</small>
+          <button
+            v-if="!completed(article.event)"
+            class="link"
+            :disabled="busy"
+            @click="toggleMuted(article.event)"
+          >
+            {{ isMuted(article.event, me.prefs) ? '恢复此项提醒' : '关闭此项提醒，保留日历' }}
+          </button>
+        </div>
         <button
           class="completion-toggle"
           v-if="
@@ -655,7 +771,7 @@ function closeSearch() {
           :disabled="busy"
           @click="toggleCompleted(article.event)"
         >
-          <Check />{{ completed(article.event) ? '已完成 · 撤销' : '标记完成并停止此项提醒' }}
+          <Check />{{ completed(article.event) ? '已完成 · 撤销' : '标记完成' }}
         </button>
         <CodeCard v-if="detailDrop" :key="detailDrop.id" :drop="detailDrop" :now="time" />
         <button
@@ -724,19 +840,17 @@ function closeSearch() {
               !expired(article.event) &&
               !completed(article.event)
             "
-            class="primary"
+            :class="match(article.event) ? 'outline' : 'primary'"
             :disabled="busy"
             @click="remind(article.event)"
           >
             <span v-if="reminders" class="spinner" /><Bell v-else />{{
               reminders
                 ? '正在保存…'
-                : dateOnly(article.event)
-                  ? match(article.event)
-                    ? '取消订阅'
-                    : '订阅日期'
-                  : match(article.event)
-                    ? '取消提醒'
+                : match(article.event)
+                  ? '取消关注'
+                  : dateOnly(article.event)
+                    ? '关注日期'
                     : '提醒我'
             }}
           </button>
@@ -754,6 +868,16 @@ function closeSearch() {
 </template>
 
 <style scoped>
+.detail-notices {
+  padding: 12px 16px;
+  background: var(--soft);
+  border-radius: 12px;
+  margin: 12px 0;
+}
+.error.bar .link {
+  flex: none;
+}
+
 .gate {
   max-width: 480px;
   margin: 7vh auto;

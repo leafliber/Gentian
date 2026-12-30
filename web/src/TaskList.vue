@@ -1,25 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { ChevronDown, Circle, CircleCheck, ListChecks, ArrowRight } from '@lucide/vue'
-import { api, dateLabel, errMessage, type Task } from './api'
-import { busy, me, logo, shortName, toast, go, run, loadMe } from './store'
-import { taskCount } from './tasks'
+import { api, dateLabel, type Task } from './api'
+import { busy, me, logo, shortName, toast, go, run } from './store'
+import { taskFeed, useTaskFeed } from './taskFeed'
 
 const props = defineProps<{
   mode: 'home' | 'calendar' | 'manage'
   games?: string[]
   progress?: string
 }>()
-const saved = computed(() => Object.values(me.value?.prefs.games ?? {}).some(taskCount))
-const items = ref<Task[]>([])
-const at = ref(0),
-  loading = ref(false),
-  issue = ref(''),
-  pending = ref('')
+const { saved, items, at, loading, issue, refresh } =
+  inject(taskFeed, null) ?? useTaskFeed(props.mode === 'calendar')
+const pending = ref('')
 const open = ref(props.mode !== 'calendar')
 const range = ref(false)
-let seq = 0,
-  timer: number
 const current = computed(() =>
   items.value.filter(
     (t) =>
@@ -58,45 +53,6 @@ watch(
   },
   { immediate: true },
 )
-async function refresh() {
-  const uid = me.value?.id
-  if (!uid || !saved.value) {
-    seq++
-    loading.value = false
-    items.value = []
-    return
-  }
-  const n = ++seq
-  loading.value = true
-  try {
-    const data = await api<{ items: Task[]; revision: number; at: number }>(
-      'me/tasks' + (props.mode === 'calendar' ? '?range=week' : ''),
-    )
-    if (n !== seq || me.value?.id !== uid) return
-    if (data.revision !== me.value.revision && props.mode !== 'manage') await loadMe()
-    if (n !== seq || me.value?.id !== uid) return
-    items.value = data.items
-    at.value = data.at
-    issue.value = ''
-  } catch (e) {
-    if (n === seq) issue.value = errMessage(e)
-  } finally {
-    if (n === seq) loading.value = false
-  }
-}
-function focus() {
-  if (!document.hidden) void refresh()
-}
-onMounted(() => {
-  timer = window.setInterval(focus, 30000)
-  document.addEventListener('visibilitychange', focus)
-})
-onUnmounted(() => {
-  seq++
-  window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', focus)
-})
-watch(() => [me.value?.id, me.value?.revision], refresh, { immediate: true })
 function set(t: Task, value: boolean) {
   if (busy.value) return
   const uid = me.value?.id
@@ -129,14 +85,22 @@ function set(t: Task, value: boolean) {
   <section class="panel task-list" :class="mode" v-if="me?.id && (mode === 'manage' || saved)">
     <div class="bar">
       <button class="task-heading" @click="open = !open" :aria-expanded="open">
-        <ListChecks />{{ mode === 'calendar' ? '周期任务' : '我的任务' }}
+        <ListChecks />{{
+          mode === 'calendar'
+            ? '周期任务'
+            : mode === 'manage' && current.length
+              ? allDone
+                ? '本期已全部完成'
+                : '本期还剩 ' + (current.length - done) + ' 项'
+              : '我的任务'
+        }}
         <span v-if="current.length">{{ done }} / {{ current.length }}</span
         ><ChevronDown :class="{ reverse: open }" />
       </button>
       <button v-if="mode !== 'manage'" class="link" @click="go('/subscriptions/tasks')">
         管理任务 <ArrowRight />
       </button>
-      <small v-else>本地时间</small>
+      <small v-else>点击打卡 · 自动保存</small>
     </div>
     <p v-if="issue" role="alert">{{ issue }} <button class="link" @click="refresh">重试</button></p>
     <div v-else-if="loading && !items.length" class="inline" role="status">
@@ -166,7 +130,10 @@ function set(t: Task, value: boolean) {
             <img :src="logo(t.game)" alt="" />
             <span
               ><b>{{ t.title }}</b
-              ><small>{{ shortName(t.game) }} · {{ dateLabel(t.end) }} 刷新</small></span
+              ><small>{{ shortName(t.game) }} · {{ dateLabel(t.end) }} 刷新</small
+              ><small v-if="mode === 'manage' && !t.done && t.remind && t.remind > at"
+                >提醒时间 · {{ dateLabel(t.remind) }}</small
+              ></span
             >
             <span class="spinner" v-if="pending === t.id" /><CircleCheck v-else-if="t.done" /><Circle
               v-else

@@ -380,6 +380,7 @@ type assistantGrant struct {
 	Expires   int64    `json:"expires"`
 	Accessed  int64    `json:"accessed"`
 	Connected bool     `json:"connected"`
+	OtherSite bool     `json:"otherSite,omitempty"`
 	Action    string   `json:"action"`
 }
 
@@ -388,7 +389,10 @@ func (a *App) connections(w http.ResponseWriter, r *http.Request) {
 	if uid == "" {
 		return
 	}
-	rows, err := a.db.Query(`SELECT g.id,c.name,g.games,g.writable,g.writes,g.created,g.expires,g.accessed,g.connected,g.action FROM assistant_grants g JOIN assistant_clients c ON c.id=g.client WHERE g.uid=? ORDER BY g.created DESC`, uid)
+	rows, err := a.db.Query(`SELECT g.id,c.name,g.games,g.writable,g.writes,g.created,g.expires,
+		g.accessed,g.connected,g.audience<>?,g.action
+		FROM assistant_grants g JOIN assistant_clients c ON c.id=g.client
+		WHERE g.uid=? ORDER BY g.created DESC`, a.origin+"/mcp", uid)
 	if internal(w, err) {
 		return
 	}
@@ -397,7 +401,7 @@ func (a *App) connections(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var g assistantGrant
 		var raw, extras string
-		if internal(w, rows.Scan(&g.ID, &g.Name, &raw, &g.Writable, &extras, &g.Created, &g.Expires, &g.Accessed, &g.Connected, &g.Action)) || internal(w, json.Unmarshal([]byte(raw), &g.Games)) {
+		if internal(w, rows.Scan(&g.ID, &g.Name, &raw, &g.Writable, &extras, &g.Created, &g.Expires, &g.Accessed, &g.Connected, &g.OtherSite, &g.Action)) || internal(w, json.Unmarshal([]byte(raw), &g.Games)) {
 			return
 		}
 		g.Writes = strings.Fields(extras)

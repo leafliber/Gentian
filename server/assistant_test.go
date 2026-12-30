@@ -143,6 +143,36 @@ func (f *assistantFixture) draft(game string) string {
 	u, _ := url.Parse(result["url"].(string))
 	return "drafts/" + u.Query().Get("id")
 }
+func (f *assistantFixture) checkConnection(cookie *http.Cookie, want bool) {
+	f.t.Helper()
+	w := call(f.a, "GET", "me", "", "", cookie)
+	var account map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &account) != nil || account["assistantConnected"] != want {
+		f.t.Fatalf("assistantConnected = %v, want %v (HTTP %d)", account["assistantConnected"], want, w.Code)
+	}
+}
+
+func TestAssistantConnectionOnAccount(t *testing.T) {
+	f := newAssistantFixture(t, false)
+	f.checkConnection(f.owner, false) // Authorized, still waiting for the first query.
+	f.tool("list_subscriptions", struct{}{}, false)
+	f.checkConnection(f.owner, true)
+	f.checkConnection(f.other, false)
+	guest := call(f.a, "GET", "me", "", "")
+	if guest.Code != 200 || strings.Contains(guest.Body.String(), "assistantConnected") {
+		t.Fatal("guest profile should omit assistant connection status")
+	}
+	storageExec(t, f.a.db, "UPDATE assistant_grants SET audience='https://other.example/mcp'")
+	f.checkConnection(f.owner, false)
+	list := call(f.a, "GET", "me/assistants", "", "", f.owner)
+	var grants []assistantGrant
+	if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &grants) != nil || len(grants) != 1 || !grants[0].OtherSite {
+		t.Fatal("a grant for another site should remain visible for revocation without counting as a connection")
+	}
+	storageExec(t, f.a.db, "UPDATE assistant_grants SET audience=?, expires=?", f.a.origin+"/mcp", now())
+	f.checkConnection(f.owner, false)
+}
+
 func TestAssistantToolsAndRevocation(t *testing.T) {
 	f := newAssistantFixture(t, true)
 	info := f.tool("list_subscriptions", struct{}{}, false)
@@ -181,6 +211,7 @@ func TestAssistantToolsAndRevocation(t *testing.T) {
 	if call(f.a, "DELETE", "me/assistants/"+list[0].ID, "", "", f.owner).Code != 200 {
 		t.Fatal("disconnect")
 	}
+	f.checkConnection(f.owner, false)
 	f.remote("/mcp", "{}", f.access, 401)
 	f.site(d, map[string]any{"approve": true}, 404)
 }

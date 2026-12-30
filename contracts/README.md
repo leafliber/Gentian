@@ -14,7 +14,7 @@
 | `GET /events/{id}` | `event`、公告标题 `title`、纯文本 `text` 和图片地址 `images`，无图片时可为 `null` |
 | `GET /code-drops` | 返回最近 60 天以及尚未截止的场次，可用 `game=ys`、`sr`、`zzz`、`ww` 筛选。包含 `id`、`game`、`version`、`anchor`、可选的 `start`、`end`、`conflict`、`codes`、`sources`、`revision`、`updated`、`checked`。起止采用北京时间 RFC 3339 或仅日期，其他时间为 Unix 秒 |
 | `GET /code-drops/{id}` | 单场详情。`codes[]` 保存稳定的 `id`、原样 `value`、可选的 `reward`、`released`、`revoked` 及首次发现时间 `found`。`events` 中的 `live` 及 `code` 截止节点用 `drop` 关联场次，通知链接可用 `/?event={场次 ID}` |
-| `GET /me` | 游客得到空 `id`、`smtp` 和 VAPID 公钥 `vapid`。登录后还包含 `email`、`keys`、`prefs`、`revision`、当前设备 `push` 及已生成的 `calendar` 地址 |
+| `GET /me` | 游客得到空 `id`、`smtp` 和 VAPID 公钥 `vapid`。登录后还包含 `email`、`keys`、`prefs`、`revision`、当前设备 `push`、其他会话是否登记推送 `otherPush`、账号暂停状态 `notificationsPaused` 及已生成的 `calendar` 地址 |
 
 活动、卡池的公开日程 `title` 将可识别的公告动作与名称分开。例如「现实之上六百米 · 复刻寻访」在开始和截止节点共用同一个标题，节点状态由 `start`、`end` 决定。标题经过处理时，`sourceTitle` 保留解析时的标题供检索。详情顶层 `title` 仍为原公告标题。
 
@@ -54,7 +54,7 @@
 
 游戏规则可增加 `"codes":{"mode":"first","deadline":true,"calendar":true}`。`mode` 支持 `off`、`first` 和 `each`。`deadline` 控制截止前一小时提醒，`calendar` 控制私人日历截止节点。缺省均关闭，启用任一项后允许 `types:[]`。`prefs.dropRules` 以场次 ID 为键，值与 `codes` 结构一致，最多 300 个，单场设置优先。`code` 只用于展示日程类型，不放入 `types`。
 
-`PUT /me/subscriptions` 整体替换当前账号的订阅偏好。先取得 `GET /me` 的 `revision`。新账号的 `prefs` 可为空对象。保存成功直接返回新的 `revision` 和 `calendar` 地址，未生成或已撤销时地址为空字符串。可选的 `ensureCalendar: true` 会在同一条 SQL 更新中创建缺失的私人日历，保留已存在的地址。省略或传 `false` 时不改变日历地址。修订号冲突返回 409，订阅与地址均不修改，应刷新后由用户重新确认。
+`PUT /me/subscriptions` 整体替换当前账号的订阅偏好。先取得 `GET /me` 的 `revision`。登录后的请求可带 `X-Gentian-Account` 标明页面正在操作的账号 ID，服务端仍使用会话 Cookie 认证，账号不匹配时拒绝请求并返回 409。新账号的 `prefs` 可为空对象。保存成功直接返回新的 `revision` 和 `calendar` 地址，未生成或已撤销时地址为空字符串。可选的 `ensureCalendar: true` 会在同一条 SQL 更新中创建缺失的私人日历，保留已存在的地址。省略或传 `false` 时不改变日历地址。修订号冲突返回 409，订阅与地址均不修改，应刷新后由用户重新确认。
 
 ```json
 {
@@ -66,6 +66,7 @@
     },
     "overrides": {},
     "completed": {},
+    "muted": {},
     "muteChanges": false,
     "calendarMode": "full",
     "calendarAlarms": false,
@@ -74,7 +75,9 @@
 }
 ```
 
-`before` 为开始前分钟数，可选 0、15、60。`last` 为结束前分钟数，可选 0、60、1440。0 表示关闭该节点。`overrides` 以事件 ID 为键，`true` 单独关注、`false` 静音，最多 500 条。邮件开关要求已验证邮箱且已配置 SMTP。
+`before` 为开始前分钟数，可选 0、15、60。`last` 为结束前分钟数，可选 0、60、1440。0 表示关闭该节点。`overrides` 以事件 ID 为键，`true` 单独关注、`false` 取消关注并移出订阅日历，最多 500 条。没有游戏规则的单独关注默认提前 60 分钟和 1440 分钟。新增仅任务或兑换码规则时沿用这组默认值，保留已有规则的明确设置。邮件开关要求已验证邮箱且已配置 SMTP。
+
+`muted` 最多 1000 条，按事件 ID 设置 `true` 只关闭该日程的定时通知、主动变更通知和日历闹钟，保留日程、站内变动与完成状态。移除对应键恢复原规则。普通日程合并后的旧 ID 仍可匹配。兑换码按游戏与单场设置独立处理。
 
 `completed` 最多 1000 条，按事件 ID 记录完成状态。标记完成后跳过定时提醒、变更通知和 ICS 内的 VALARM，保留订阅和日历事件。`muteChanges` 为 true 时关闭此账号的日程变更通知。`calendarMode` 支持 `full`（默认）、`both`（分别导出开始与截止节点）、`start`、`end`。节点以 `-start` 或 `-end` 区分 UID，沿用原事件修订序号。`calendarAlarms` 默认关闭，开启后依据 before 和 last 设置日历提醒。
 
@@ -112,13 +115,13 @@
 
 ## AI 助手
 
-`GET /assistant` 公开返回站点 `origin` 和 `version`。以下站内接口需要本人登录会话。
+`GET /assistant` 公开返回站点 `origin` 和 `version`。登录后，`GET /me` 的 `assistantConnected` 表示当前账号在本站是否有已成功查询且授权未过期的助手。以下站内接口需要本人登录会话。
 
 | 方法与路径 | 行为 |
 | --- | --- |
 | `POST /me/assistants/review` | 提交 `{query}` 检查授权请求，返回客户端、回调、可选写权限及有效期十分钟的请求标识 |
 | `POST /me/assistants/consent` | 提交 `{request,games,writable,writes,approve}`，确认或拒绝后返回已核验的回调地址 `location` |
-| `GET /me/assistants` | 连接列表、授权范围、首次成功查询标志、最近操作和到期时间 |
+| `GET /me/assistants` | 连接列表、授权范围、首次成功查询标志、最近操作和到期时间。仅其他站点的授权带有 `otherSite: true`，仍可撤销，不计入本站连接 |
 | `DELETE /me/assistants/{id}` | 撤销本人的连接和关联预览 |
 | `DELETE /me/assistants/{id}/scopes/{scope}` | 立即撤回该连接的一项写入权限，新增权限需重新走 OAuth |
 | `GET /me/briefing`、`PUT /me/briefing` | 读取、更新 `{revision,settings}`。站内提交携带简报修订号，冲突返回 409 |

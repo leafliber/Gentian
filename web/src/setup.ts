@@ -1,6 +1,8 @@
 import { taskCount } from './tasks.ts'
 import { hasCodes, hasCodeRule } from './codes.ts'
 import { moments } from './agenda.ts'
+import { hasCompletion } from './personal.ts'
+import { emptyGameRule, setMuted } from './subscriptions.ts'
 import { localDay, type Item, type Rule, type Prefs, type CodeRule } from './api.ts'
 
 export const newSubscription = '/subscriptions/new'
@@ -16,7 +18,7 @@ export function applyGameCodes(p: Prefs, game: string, codes: CodeRule) {
   if (!hasCodes(game)) return
   const existing = p.games[game]
   if (hasCodeRule(codes)) {
-    const rule = existing ?? { types: [], before: 60, last: 1440 }
+    const rule = existing ?? emptyGameRule()
     p.games[game] = { ...rule, codes: { ...codes } }
   } else if (existing && (existing.types.length || taskCount(existing))) {
     delete existing.codes
@@ -67,6 +69,7 @@ export function applyRules(prefs: Prefs, picks: string[], rule: Rule) {
 }
 
 export function setEventReminder(prefs: Prefs, event: Item, enabled: boolean) {
+  setMuted(event, prefs, false)
   for (const id of event.aliases ?? []) delete prefs.overrides[id]
   if (enabled === !!prefs.games[event.game]?.types.includes(event.kind)) delete prefs.overrides[event.id]
   else prefs.overrides[event.id] = enabled
@@ -75,7 +78,7 @@ export function setEventReminder(prefs: Prefs, event: Item, enabled: boolean) {
 export function upcoming(items: Item[], games: string[], rule: Rule, now: number, prefs?: Prefs) {
   const today = localDay(new Date(now))
   const list = items.filter((e) => {
-    if (!games.includes(e.game) || e.cancelled || e.tentative) return false
+    if (!games.includes(e.game) || e.cancelled || e.tentative || hasCompletion(e, prefs)) return false
     if (e.kind === 'code') return hasCodes(e.game) && hasCodeRule(prefs?.dropRules?.[e.id] ?? rule.codes)
     for (const id of [e.id, ...(e.aliases ?? [])]) {
       if (prefs?.overrides[id] !== undefined) return prefs.overrides[id]

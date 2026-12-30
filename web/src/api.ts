@@ -6,6 +6,11 @@ export class RequestError extends Error {
   }
 }
 
+// An account hint prevents a stale tab from writing into a new cookie session.
+let expectedAccount = ''
+export function expectAccount(id: string) {
+  expectedAccount = id
+}
 export async function api<T = unknown>(
   path: string,
   method = 'GET',
@@ -13,13 +18,16 @@ export async function api<T = unknown>(
   admin?: string,
 ): Promise<T> {
   const headers: Record<string, string> = { 'X-Gentian': '1' }
+  if (expectedAccount && path.startsWith('me/')) headers['X-Gentian-Account'] = expectedAccount
   if (admin) headers.Authorization = 'Bearer ' + admin
   if (data !== undefined)
     headers['Content-Type'] = data instanceof Blob ? 'application/octet-stream' : 'application/json'
   const r = await fetch('/api/v1/' + path, {
     method,
     headers,
-    signal: /^(me|auth|code-drops)(\/|$)/.test(path) ? AbortSignal.timeout(20000) : undefined,
+    signal: /^(me|auth|code-drops|games|events|tasks)(\/|$)/.test(path)
+      ? AbortSignal.timeout(20000)
+      : undefined,
     body: data === undefined ? undefined : data instanceof Blob ? data : JSON.stringify(data),
   })
   if (!r.ok) throw new RequestError((await r.text()).trim().slice(0, 140) || '服务暂不可用', r.status)
@@ -117,6 +125,7 @@ export interface Rule {
 }
 export type CalendarMode = 'full' | 'both' | 'start' | 'end'
 export interface Prefs {
+  muted?: Record<string, boolean>
   routine?: Routine
   dropRules?: Record<string, CodeRule>
   calendarMode?: CalendarMode
@@ -134,7 +143,9 @@ export interface User {
   keys: { id: string; created: number }[]
   calendar: string
   push: boolean
+  otherPush?: boolean
   notificationsPaused?: boolean
+  assistantConnected?: boolean
   vapid: string
   smtp: boolean
   prefs: Prefs

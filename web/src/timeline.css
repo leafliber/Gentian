@@ -634,7 +634,7 @@
   }
 }
 
-/* A completion control carries its consequence even in the compact timeline. */
+/* Keep the completion label visible even in the compact timeline. */
 .time-row:has(.time-alert .finish) .time-summary {
   padding-right: 100px;
 }

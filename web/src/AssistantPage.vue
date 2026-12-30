@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowRight,
   Copy,
@@ -13,11 +13,18 @@ import {
 } from '@lucide/vue'
 import { api, errMessage, dateLabel } from './api'
 import { me, go, toast, run, busy, shortName, routeSearch } from './store'
-import { installPrompt, granted, type Connection } from './assistant'
+import { installPrompt, granted, weeklyExample, weeklyAssistantPath, type Connection } from './assistant'
 import BriefingPanel from './BriefingPanel.vue'
-const tab = ref(
-  new URLSearchParams(routeSearch.value).get('tab') === 'briefing' ? 'briefing' : 'connect',
-)
+const params = new URLSearchParams(routeSearch.value)
+const tab = computed({
+  get: () => (new URLSearchParams(routeSearch.value).get('tab') === 'briefing' ? 'briefing' : 'connect'),
+  set: (value: string) => {
+    const search = new URLSearchParams(routeSearch.value)
+    if (value === 'briefing') search.set('tab', value)
+    else search.delete('tab')
+    go('/subscriptions/ai' + (search.size ? '?' + search : ''))
+  },
+})
 const props = defineProps<{ publicPage?: boolean }>()
 const info = ref({ version: '', origin: location.origin })
 const endpoint = computed(() => info.value.origin + '/mcp')
@@ -32,7 +39,13 @@ const list = ref<Connection[]>([]),
   failure = ref(''),
   working = ref(false),
   remove = ref('')
-const active = computed(() => list.value.some((x) => x.connected && x.expires > Date.now() / 1000))
+const authorized = computed(() =>
+  list.value.filter((c) => !c.otherSite && c.expires > Date.now() / 1000),
+)
+const active = computed(() => authorized.value.some((c) => c.connected))
+watch(list, () => {
+  if (!props.publicPage && me.value?.id) me.value.assistantConnected = active.value
+})
 const actions: Record<string, string> = {
   get_briefing: '查询简报',
   list_schedule: '查看日程',
@@ -45,7 +58,6 @@ const actions: Record<string, string> = {
   set_changes_seen: '标记变动已读',
   preview_subscription: '生成预览',
 }
-const example = ref(0)
 const prompts = [
   {
     title: '今日清单',
@@ -57,11 +69,7 @@ const prompts = [
     text: '原神每日委托做完了，帮我勾掉这一期。',
     hint: '需单独允许更新进度。完成后会停止本期提醒，可以随时撤销。',
   },
-  {
-    title: '订阅周常',
-    text: '订阅绝区零周常，周日 18 点提醒我。',
-    hint: '助手会生成预览链接，在本站核对并确认后才会生效。',
-  },
+  weeklyExample,
   {
     title: '发码提醒',
     text: '以后星铁每批发码都提醒我，截止前一小时再提醒一次。绝区零只订阅下一场前瞻的首批兑换码。',
@@ -83,6 +91,10 @@ const prompts = [
     hint: '先在站内确认偏好，再到支持计划任务的助手中启用定时查询。',
   },
 ]
+const example = ref(params.get('example') === 'weekly' ? prompts.indexOf(weeklyExample) : 0)
+const connectPath = computed(() =>
+  prompts[example.value] === weeklyExample ? weeklyAssistantPath : '/subscriptions/ai',
+)
 async function copy(value: string, key: string) {
   try {
     await navigator.clipboard.writeText(value)
@@ -97,7 +109,12 @@ async function refresh() {
   working.value = true
   try {
     if (!info.value.version) info.value = await api('assistant')
-    if (!props.publicPage && me.value?.id) list.value = await api<Connection[]>('me/assistants')
+    if (!props.publicPage && me.value?.id) {
+      const previous = list.value
+      const connections = await api<Connection[]>('me/assistants')
+      // A disconnect can finish while this refresh is in flight.
+      if (list.value === previous) list.value = connections
+    }
     failure.value = ''
   } catch (e) {
     failure.value = errMessage(e)
@@ -155,7 +172,7 @@ onUnmounted(() => {
         <h1>{{ publicPage ? '安装 Gentian Skill' : 'AI 助手' }}</h1>
         <p>查询游戏日程、兑换码和任务进度，按你的习惯生成简报。</p>
       </div>
-      <button class="link" v-if="publicPage" @click="go('/subscriptions/ai')">
+      <button class="link" v-if="publicPage" @click="go(connectPath)">
         {{ me?.id ? '管理授权' : '登录并连接' }}<ArrowRight />
       </button>
       <button class="link" v-else @click="go('/subscriptions/tasks')">
@@ -170,7 +187,7 @@ onUnmounted(() => {
     <BriefingPanel
       v-if="!publicPage"
       v-show="tab === 'briefing'"
-      :connections="list"
+      :connections="authorized"
       :visible="tab === 'briefing'"
       @connect="tab = 'connect'"
     />
@@ -178,7 +195,7 @@ onUnmounted(() => {
       <section class="panel">
         <div class="steps">
           <template v-for="(step, i) in ['安装', '授权', '已连接']" :key="step">
-            <i v-if="i" /><span :class="{ ready: i === 0 || (i === 1 && list.length) || active }"
+            <i v-if="i" /><span :class="{ ready: i === 0 || (i === 1 && authorized.length) || active }"
               ><b>{{ i + 1 }}</b> {{ step }}</span
             >
           </template>
@@ -210,7 +227,7 @@ onUnmounted(() => {
         <div class="setting">
           <LockKeyhole /><span
             >在浏览器选择游戏，按需授权<small>{{
-              list.length && !active
+              authorized.length && !active
                 ? '已授权，等待客户端首次查询。'
                 : '复制或安装不会自动获得任何账号权限。'
             }}</small></span
@@ -260,7 +277,13 @@ onUnmounted(() => {
           <div class="connection" v-for="c in list" :key="c.id">
             <div class="bar">
               <b>{{ c.name }}</b><span class="badge">{{
-                c.expires < Date.now() / 1000 ? '已过期' : c.connected ? '已连接' : '等待首次查询'
+                c.otherSite
+                  ? '其他站点授权'
+                  : c.expires <= Date.now() / 1000
+                    ? '已过期'
+                    : c.connected
+                      ? '已连接'
+                      : '等待首次查询'
               }}</span>
             </div>
             <p>

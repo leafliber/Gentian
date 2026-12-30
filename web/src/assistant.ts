@@ -1,3 +1,5 @@
+import type { User } from './api.ts'
+
 export const permissions = [
   { scope: 'completion:write', name: '周期任务', hint: '完成或撤销当前一期的日常、周常任务。' },
   {
@@ -13,6 +15,18 @@ export const permissions = [
   { scope: 'changes:write', name: '变动已读', hint: '将指定的订阅变动标为已读，未指定的消息保留。' },
 ]
 export const allScopes = ['subscriptions:read', ...permissions.map((p) => p.scope)].join(',')
+export const weeklyExample = {
+  title: '订阅周常',
+  text: '每周日晚上六点提醒我做绝区零周常。',
+  hint: '助手会生成预览链接，在本站核对并确认后才会生效。',
+}
+export const weeklyAssistantPath = '/subscriptions/ai?example=weekly'
+export function assistantInvitePath(account?: Pick<User, 'id' | 'assistantConnected'>) {
+  if (!account) return ''
+  if (!account.id) return '/skills/gentian?example=weekly'
+  return account.assistantConnected === false ? weeklyAssistantPath : ''
+}
+
 // Only public instance URLs belong in a prompt shared with another application.
 export function installPrompt(site: string) {
   const origin = new URL(site).origin
@@ -39,6 +53,7 @@ export interface Connection {
   writes: string[]
   expires: number
   connected: boolean
+  otherSite?: boolean
   accessed: number
   action: string
 }

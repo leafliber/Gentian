@@ -577,3 +577,32 @@
     padding: 0 7px;
   }
 }
+.manage-game {
+  margin-top: 18px;
+}
+.manage-game .panel {
+  margin-top: 12px;
+}
+.manage-game button {
+  min-height: 40px;
+}
+.manage-game .danger {
+  color: var(--warn);
+}
+.timing.bar,
+.manage-game .bar {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.timing .link {
+  font-size: 13px;
+}
+@media (max-width: 420px) {
+  .manage-game .panel {
+    padding: 14px;
+  }
+  .manage-game .outline {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+}

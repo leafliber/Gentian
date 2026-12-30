@@ -45,6 +45,11 @@ func (a *App) uid(r *http.Request) string {
 }
 func (a *App) require(w http.ResponseWriter, r *http.Request) string {
 	id := a.uid(r)
+	// A tab may still be editing another account after a separate tab signed in.
+	if expected := r.Header.Get("X-Gentian-Account"); expected != "" && id != "" && id != expected {
+		fail(w, 409, "登录账号已切换，请刷新后再继续")
+		return ""
+	}
 	if id == "" {
 		fail(w, 401, "请重新登录后再继续")
 	}

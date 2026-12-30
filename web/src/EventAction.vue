@@ -23,9 +23,9 @@ const label = computed(() =>
     : finish.value
       ? done.value
         ? '撤销完成，恢复原提醒设置'
-        : '标记完成，此项不再提醒'
+        : '标记完成'
       : followed.value
-        ? '取消提醒'
+        ? '取消关注'
         : '提醒我',
 )
 </script>
@@ -47,8 +47,8 @@ const label = computed(() =>
       v-else
     />
     <span v-if="finish" class="action-copy">
-      <strong>{{ done ? '已完成' : '标记完成' }}</strong>
-      <small>{{ done ? '点击撤销' : '不再提醒' }}</small>
+      <strong>{{ done ? '已完成' : label }}</strong>
+      <small v-if="done">点击撤销</small>
     </span>
     <span v-else-if="!compact">{{ label }}</span>
   </button>
@@ -83,6 +83,8 @@ const label = computed(() =>
   color: var(--accent);
   background: var(--tint);
   border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.event-action.finish.finished {
   height: 46px;
 }
 .event-action.finish:hover:not(:disabled) {

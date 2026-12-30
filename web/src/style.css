@@ -152,8 +152,7 @@ input:focus-visible {
 button.primary,
 .outline,
 .glass,
-.hero-copy button,
-.ring {
+.hero-copy button {
   border-radius: 10px;
   border: 1px solid var(--line);
   min-height: 39px;
@@ -171,13 +170,11 @@ button.primary:hover:not(:disabled) {
 button.primary:hover:not(:disabled) {
   filter: brightness(1.09);
 }
-.outline,
-.ring {
+.outline {
   color: var(--text);
   background: var(--paper);
 }
 .outline:hover:not(:disabled),
-.ring:hover,
 .outline.chosen {
   border-color: var(--accent);
   color: var(--accent);
@@ -226,6 +223,7 @@ footer.wrap {
   border-bottom: 1px solid var(--line);
 }
 .head,
+.head-tools,
 .bar,
 .head nav,
 .tabs,
@@ -237,8 +235,6 @@ footer.wrap {
 .arrows,
 .slides,
 .meta,
-.rule,
-.rule .buttons,
 .hero-copy > div,
 .dots,
 .legend {
@@ -252,6 +248,30 @@ footer.wrap {
 .head {
   height: 74px;
   gap: 18px;
+}
+.head-tools {
+  margin-left: auto;
+  gap: 10px;
+}
+.head .signin {
+  gap: 6px;
+  padding-inline: 14px;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--tint) 58%, var(--paper));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--paper));
+}
+.signin svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.95;
+}
+.signin:hover:not(:disabled) {
+  background: var(--tint);
+}
+.signin:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 17%, var(--paper));
 }
 .logo {
   font-size: 25px;
@@ -720,7 +740,6 @@ small .dot {
   padding: 7px 12px;
   font-weight: 500;
 }
-.ring.chosen,
 .filters .chosen {
   background: var(--tint);
   color: var(--accent);
@@ -809,14 +828,6 @@ small .dot {
 .grey {
   color: var(--muted);
   background: var(--soft);
-}
-.ring {
-  width: 35px;
-  height: 35px;
-  min-height: 35px;
-  padding: 0;
-  border-radius: 50%;
-  flex: none;
 }
 .more {
   margin-top: 8px;
@@ -912,30 +923,6 @@ small .dot {
   border: 3px solid var(--paper);
   border-radius: 15px;
 }
-.rule {
-  gap: 16px;
-  margin-top: 12px;
-}
-.rule .buttons {
-  margin-left: auto;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 13px;
-}
-.rule p {
-  margin: 5px 0;
-  font-size: 13.5px;
-}
-.rule .icon {
-  width: 52px;
-  height: 52px;
-}
-.rule .quiet {
-  min-height: 24px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 label {
   display: block;
   font-weight: 530;

@@ -52,7 +52,11 @@ var errDraft = errors.New("请核对游戏、任务和提醒时间，再生成�
 
 func (d draftBody) apply(p Prefs, reminderOverride *string) (Rule, error) {
 	e := d.Edit
-	rule := p.Games[e.Game]
+	rule, exists := p.Games[e.Game]
+	if !exists && (e.Task != "" || e.Kind == "code") {
+		// Creating a task or code rule must not silence existing single-event reminders.
+		rule = defaultEventRule()
+	}
 	if e.Enable == nil || findGame(e.Game).ID == "" || (e.Task == "") == (e.Kind == "") {
 		return rule, errDraft
 	}

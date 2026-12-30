@@ -1,3 +1,15 @@
+@media (pointer: coarse) {
+  .head-tools :is(.create, .signin) {
+    position: relative;
+  }
+  .head-tools :is(.create, .signin)::after {
+    content: '';
+    position: absolute;
+    min-width: 44px;
+    width: 100%;
+    height: 44px;
+  }
+}
 @media (max-width: 1150px) {
   :root {
     --gap: 18px;
@@ -120,7 +132,8 @@
     margin-left: 12px;
     gap: 15px;
   }
-  .head .create {
+  .head .create,
+  .head .signin {
     padding-inline: 11px;
   }
   .head .logo {
@@ -211,12 +224,18 @@
     justify-content: space-around;
     gap: 0;
   }
+  .head-tools {
+    gap: 7px;
+  }
+  .head .create,
+  .head .signin {
+    min-height: 36px;
+  }
   .head .create {
     font-size: 13px;
-    min-height: 35px;
   }
-  .signin {
-    font-size: 13px;
+  .head .signin {
+    gap: 5px;
   }
   .search svg {
     width: 20px;
@@ -363,9 +382,6 @@
     gap: 4px;
     padding: 0 10px;
   }
-  .signin svg {
-    display: none;
-  }
   .avatar {
     width: 32px;
     height: 32px;
@@ -459,43 +475,18 @@
     border: 1px solid #ffffff22;
     font-size: 10.5px;
   }
-  .ring {
+  .event > .event-action.compact {
     position: absolute;
-    top: 4px;
-    right: 6px;
-    padding: 0;
-    border: 0;
-    width: 33px;
-    min-height: 32px;
-    height: 32px;
+    top: 5px;
+    right: 7px;
   }
-  .ring svg {
-    width: 17px;
-    height: 17px;
+  .event:has(.event-action.finish) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
-  .rule {
-    padding: 14px;
-    gap: 10px;
-    align-items: flex-start;
-  }
-  .rule .icon {
-    width: 36px;
-    height: 36px;
-  }
-  .rule h3 {
-    font-size: 14px;
-  }
-  .rule p,
-  .rule small {
-    font-size: 12px;
-  }
-  .rule .outline {
-    min-height: 32px;
-    padding-inline: 9px;
-    font-size: 12px;
-  }
-  .rule .outline svg {
-    display: none;
+  .event:has(.event-action.finish) .event-main {
+    flex: 1 0 100%;
+    margin-bottom: 6px;
   }
   .titlebar h2 {
     font-size: 16px;
@@ -558,8 +549,7 @@
 }
 @media (max-width: 390px) {
   .head .create {
-    width: 33px;
-    min-height: 33px;
+    width: 36px;
     padding: 0;
   }
   .create span {

@@ -1,4 +1,5 @@
 import type { Prefs, Rule, Routine, Cycle } from './api.ts'
+import { emptyGameRule } from './subscriptions.ts'
 export const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 export const routineDefaults = (r?: Routine) => ({
   zone: 'Asia/Shanghai',
@@ -26,7 +27,7 @@ export function reminderText(value: string | undefined, weekly: boolean, r?: Rou
     : '不提醒'
 }
 export function setTasks(p: Prefs, game: string, selection: Record<string, string>) {
-  const r = p.games[game] ?? { types: [], before: 0, last: 0 }
+  const r = p.games[game] ?? emptyGameRule()
   if (Object.keys(selection).length) r.tasks = { ...selection }
   else delete r.tasks
   if (!r.tasks && !r.types.length && !r.codes) delete p.games[game]

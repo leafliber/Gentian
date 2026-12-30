@@ -1,6 +1,8 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onUnmounted, toRef } from 'vue'
+import { emptyGameRule, channels, isMuted, setMuted } from './subscriptions'
 import {
   api,
+  expectAccount,
   RequestError,
   errMessage,
   labels,
@@ -51,9 +53,15 @@ export const alertText = ref('')
 export const busy = ref(false)
 export const error = ref('')
 export const modal = ref<'detail' | ''>('')
-export const tab = ref('manage')
 export const page = ref(location.pathname)
 export const routeSearch = ref(location.search)
+export const tab = computed(() => {
+  if (page.value === '/subscriptions/tasks') return 'tasks'
+  if (page.value === '/subscriptions/ai') return 'ai'
+  const key = new URLSearchParams(routeSearch.value).get('tab')
+  return key === 'keys' || key === 'alerts' || key === 'channels' ? key : 'manage'
+})
+export const sources = ref({ games: false, events: false, codes: false })
 export const kinds = Object.keys(labels) as Kind[]
 export function choicesFor<K extends string>(labels: Record<K, string>, all: string) {
   return [
@@ -63,9 +71,8 @@ export function choicesFor<K extends string>(labels: Record<K, string>, all: str
 }
 export const kindChoices = choicesFor(labels, '全部类型')
 export const defaultRule = (): Rule => ({
+  ...emptyGameRule(),
   types: kinds.filter((k) => k !== 'code'),
-  before: 60,
-  last: 1440,
 })
 export const name = (id: string) => games.value.find((g) => g.id === id)?.name || id
 const abbreviations: Record<string, string> = { sr: '星穹铁道', roco: '洛克王国', endfield: '终末地' }
@@ -103,6 +110,20 @@ export function completed(ev: Item) {
 }
 export const reminders = ref('')
 export const completing = ref('')
+export function toggleMuted(ev: Item) {
+  const uid = me.value?.id
+  if (!uid || ev.kind === 'code' || !match(ev)) return
+  run(async () => {
+    const p = prefs()
+    const mute = !isMuted(ev, p)
+    setMuted(ev, p, mute)
+    await savePrefs(p)
+    if (me.value?.id !== uid) return
+    toast(mute ? '已关闭此项提醒，保留关注和日历' : '已恢复此项的原提醒设置', () => {
+      if (uid === me.value?.id && isMuted(ev, me.value.prefs) === mute) toggleMuted(ev)
+    })
+  })
+}
 export function toggleCompleted(ev: Item) {
   const uid = me.value?.id
   if (!uid || ev.kind === 'code') return
@@ -152,25 +173,98 @@ export function undoToast() {
   undoAction.value = undefined
   fn?.()
 }
+// Keep the undo action live if the user leaves the overview and comes back.
+const hiddenInvites = ref<Record<string, boolean>>({})
+export function useAssistantInvite() {
+  const key = 'gentian.assistantInvite.' + (me.value?.id || 'guest')
+  const inviteDismissed = toRef(hiddenInvites.value, key)
+  if (inviteDismissed.value === undefined) {
+    try {
+      inviteDismissed.value = sessionStorage.getItem(key) === 'hidden'
+    } catch {
+      inviteDismissed.value = false
+    }
+  }
+  function setHidden(hidden: boolean) {
+    inviteDismissed.value = hidden
+    try {
+      if (hidden) sessionStorage.setItem(key, 'hidden')
+      else sessionStorage.removeItem(key)
+    } catch {
+      // The in-memory choice still works when browser storage is disabled.
+    }
+  }
+  function dismissInvite() {
+    setHidden(true)
+    toast('已隐藏 AI 订阅提示', () => setHidden(false))
+  }
+  return { inviteDismissed, dismissInvite }
+}
+let guard: ((route: string) => boolean) | undefined
+export function useDraft(dirty: () => boolean, label: string, stays?: (route: string) => boolean) {
+  const check = (route: string) =>
+    !dirty() || stays?.(route) || confirm(label + '尚未保存。要放弃更改并离开吗？')
+  guard = check
+  const unload = (e: BeforeUnloadEvent) => {
+    if (dirty()) {
+      e.preventDefault()
+      e.returnValue = true
+    }
+  }
+  window.addEventListener('beforeunload', unload)
+  onUnmounted(() => {
+    if (guard === check) guard = undefined
+    window.removeEventListener('beforeunload', unload)
+  })
+}
+export function canLeave(route: string) {
+  return route === page.value + routeSearch.value || !guard || guard(route)
+}
 export function go(route: string, replace = false) {
+  if (!canLeave(route)) return false
   if (location.pathname + location.search !== route) {
     if (replace) history.replaceState(null, '', route)
     else history.pushState(null, '', route)
   }
   page.value = location.pathname
   routeSearch.value = location.search
-  tab.value = 'manage'
   modal.value = ''
   error.value = ''
   window.scrollTo({ top: 0 })
+  return true
 }
-export async function loadMe() {
-  const data = await api<User>('me')
+export const accountEpoch = ref(0)
+export const sessionEnded = ref(false)
+watch(
+  () => me.value?.id,
+  (id, prev) => {
+    expectAccount(id || '')
+    if (id) sessionEnded.value = false
+    if (!prev || prev === id) return
+    accountEpoch.value++
+    sessionEnded.value = id === ''
+    modal.value = ''
+    alertText.value = ''
+    undoAction.value = undefined
+    error.value = ''
+  },
+  { flush: 'sync' },
+)
+export function normalizeUser(data: User) {
   data.prefs ??= { games: {}, overrides: {}, email: false }
   data.prefs.games ??= {}
   data.prefs.overrides ??= {}
   data.prefs.email ??= false
   data.keys ??= []
+  return data
+}
+let read = 0
+export async function loadMe() {
+  const n = ++read
+  const current = me.value
+  const revision = current?.revision
+  const data = normalizeUser(await api<User>('me'))
+  if (read !== n || current !== me.value || current?.revision !== revision) return
   me.value = data
 }
 export async function savePrefs(prefs: Prefs, ensureCalendar = false) {
@@ -195,6 +289,9 @@ export async function run(task: () => Promise<void>) {
   try {
     await task()
   } catch (e) {
+    if (e instanceof RequestError && e.status === 401 && me.value?.id) {
+      await loadMe().catch(() => {})
+    }
     error.value = errMessage(e)
   } finally {
     busy.value = false
@@ -210,6 +307,8 @@ export function closeModal() {
 export function pushSupported() {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 }
+export const pushAllowed = ref(pushSupported() && Notification.permission === 'granted')
+export const activeChannels = computed(() => (me.value?.id ? channels(me.value, pushAllowed.value) : ''))
 
 function withTimeout<T>(request: Promise<T>, ms: number, message: string) {
   let timer: number | undefined
@@ -221,13 +320,17 @@ function withTimeout<T>(request: Promise<T>, ms: number, message: string) {
 
 export async function allowPush() {
   if (!pushSupported()) throw new Error('当前浏览器不支持推送，请检查 HTTPS 或系统权限')
-  if (Notification.permission === 'granted') return
+  if (Notification.permission === 'granted') {
+    pushAllowed.value = true
+    return
+  }
   const permission = await withTimeout(
     Notification.requestPermission(),
     30000,
     '等待浏览器授权超时，请重试或改用其他方式',
   )
-  if (permission !== 'granted') throw new Error('请在浏览器的网站设置中允许通知')
+  pushAllowed.value = permission === 'granted'
+  if (!pushAllowed.value) throw new Error('请在浏览器的网站设置中允许通知')
 }
 
 async function deviceSubscription(vapid: string) {

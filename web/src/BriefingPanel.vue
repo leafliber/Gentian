@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Sparkles, Clock3, Copy, Check, ArrowRight, RefreshCw } from '@lucide/vue'
 import { api, errMessage, RequestError } from './api'
-import { toast, shortName, logo } from './store'
+import { toast, shortName, logo, useDraft } from './store'
 import { jobPrompt, sections, ranges, type BriefingSettings, type Connection } from './assistant'
 import SelectMenu from './SelectMenu.vue'
 
@@ -37,12 +37,16 @@ const preview = ref<Preview>(),
   previewError = ref(''),
   grant = ref('')
 const dirty = computed(() => JSON.stringify(saved.value?.settings) !== JSON.stringify(settings.value))
-const valid = computed(() => !!settings.value?.time && !!settings.value.sections.length)
-const connected = computed(() => props.connections.filter((c) => c.expires > Date.now() / 1000))
-const clients = computed(() =>
-  connected.value.map((c, i) => ({ value: c.id, label: c.name + ' · ' + (i + 1) })),
+useDraft(
+  () => dirty.value,
+  '简报偏好',
+  (route) => route.split('?')[0] === '/subscriptions/ai',
 )
-const using = computed(() => connected.value.find((c) => c.id === grant.value))
+const valid = computed(() => !!settings.value?.time && !!settings.value.sections.length)
+const clients = computed(() =>
+  props.connections.map((c, i) => ({ value: c.id, label: c.name + ' · ' + (i + 1) })),
+)
+const using = computed(() => props.connections.find((c) => c.id === grant.value))
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const zones = computed(() =>
   [
@@ -313,7 +317,7 @@ const rows = computed(() => {
           保存偏好后，把指令交给支持计划任务的助手。修改时间或时区后需同步助手里的计划。Gentian
           不会自行发送定时简报。
         </p>
-        <button v-if="!connected.length" class="link" @click="$emit('connect')">
+        <button v-if="!connections.length" class="link" @click="$emit('connect')">
           先连接助手 <ArrowRight />
         </button>
         <button v-else class="outline wide" @click="copy" :disabled="dirty || !saved || saving">

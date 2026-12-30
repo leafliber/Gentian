@@ -29,6 +29,7 @@ type Prefs struct {
 	redeemed       map[string]bool
 	Games          map[string]Rule `json:"games"`
 	Overrides      map[string]bool `json:"overrides"`
+	Muted          map[string]bool `json:"muted,omitempty"`
 	Email          bool            `json:"email"`
 	MuteChanges    bool            `json:"muteChanges,omitempty"`
 	Completed      map[string]bool `json:"completed,omitempty"`
@@ -38,6 +39,15 @@ type Prefs struct {
 
 func (p Prefs) completed(ev Event) bool {
 	return p.redeemed[ev.ID] || p.Completed[ev.ID] || slices.ContainsFunc(ev.Aliases, func(id string) bool { return p.Completed[id] })
+}
+
+// Unlike a negative override, muting keeps the event on both calendars.
+func (p Prefs) muted(ev Event) bool {
+	return p.Muted[ev.ID] || slices.ContainsFunc(ev.Aliases, func(id string) bool { return p.Muted[id] })
+}
+
+func defaultEventRule() Rule {
+	return Rule{Types: []string{}, Before: 60, Last: 1440}
 }
 
 func (p Prefs) match(ev Event) (Rule, bool) {
@@ -53,18 +63,21 @@ func (p Prefs) match(ev Event) (Rule, bool) {
 	if ev.Tentative {
 		return rule, false
 	}
+	if !sub {
+		rule = defaultEventRule()
+	}
+	if p.muted(ev) {
+		rule.Before, rule.Last = 0, 0
+	}
 	for _, id := range append([]string{ev.ID}, ev.Aliases...) {
 		if v, set := p.Overrides[id]; set {
-			if !sub {
-				rule = Rule{Before: 60, Last: 1440}
-			}
 			return rule, v
 		}
 	}
 	return rule, sub && slices.Contains(rule.Types, ev.Kind)
 }
 func (p Prefs) valid() bool {
-	if !slices.Contains([]string{"", "full", "both", "start", "end"}, p.CalendarMode) || len(p.Completed) > 1000 || len(p.Overrides) > 500 || len(p.Games) > len(games) {
+	if !slices.Contains([]string{"", "full", "both", "start", "end"}, p.CalendarMode) || len(p.Completed) > 1000 || len(p.Muted) > 1000 || len(p.Overrides) > 500 || len(p.Games) > len(games) {
 		return false
 	}
 	if !p.Routine.valid() || len(p.DropRules) > 300 {
@@ -108,11 +121,14 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		var raw, email, calendar string
 		var revision, push int
-		var paused bool
+		var paused, assistantConnected, otherPush bool
 		e := a.db.QueryRow(`SELECT coalesce(email,''),prefs,rev,coalesce(calendar,''),
 		EXISTS(SELECT 1 FROM devices WHERE uid=? AND session=?),
-		EXISTS(SELECT 1 FROM paused_notifications WHERE uid=accounts.id)
-		FROM accounts WHERE id=?`, id, signed(r, "session"), id).Scan(&email, &raw, &revision, &calendar, &push, &paused)
+		EXISTS(SELECT 1 FROM devices WHERE uid=accounts.id AND session<>?),
+		EXISTS(SELECT 1 FROM paused_notifications WHERE uid=accounts.id),
+		EXISTS(SELECT 1 FROM assistant_grants WHERE uid=accounts.id AND audience=? AND connected=1 AND expires>?)
+		FROM accounts WHERE id=?`, id, signed(r, "session"), signed(r, "session"), a.origin+"/mcp", now(), id).
+			Scan(&email, &raw, &revision, &calendar, &push, &otherPush, &paused, &assistantConnected)
 		if internal(w, e) {
 			return
 		}
@@ -123,7 +139,9 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		res["codeMarks"] = marks
 		res["email"] = email
 		res["push"] = push > 0
+		res["otherPush"] = otherPush
 		res["notificationsPaused"] = paused
+		res["assistantConnected"] = assistantConnected
 		res["revision"] = revision
 		res["prefs"] = json.RawMessage(raw)
 		if calendar != "" {

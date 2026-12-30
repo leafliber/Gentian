@@ -12,7 +12,20 @@ import {
   type Routine,
   type CodeRule,
 } from './api'
-import { me, go, busy, run, loadMe, toast, routeSearch, page, games, logo, name } from './store'
+import {
+  activeChannels,
+  me,
+  go,
+  busy,
+  run,
+  loadMe,
+  toast,
+  routeSearch,
+  page,
+  games,
+  logo,
+  name,
+} from './store'
 import { cycleReset, reminderText } from './tasks'
 import TaskClock from './TaskClock.vue'
 import { permissions, describeBriefing, type BriefingSettings } from './assistant'
@@ -250,12 +263,9 @@ function decide(approve: boolean) {
         {{
           me?.notificationsPaused
             ? '账号已暂停主动通知'
-            : me?.push || (me?.prefs.email && me.smtp)
-              ? '接收渠道 · ' +
-                [me?.push ? '当前浏览器' : '', me?.prefs.email && me.smtp ? '邮件' : '']
-                  .filter(Boolean)
-                  .join('、')
-              : '尚未启用通知。确认后请在订阅管理中选择邮件或浏览器通知。'
+            : activeChannels
+              ? '接收渠道 · ' + activeChannels
+              : '尚未启用通知。确认后可在「我的订阅」的接收设置中开启。'
         }}
       </p>
       <label v-if="!draft.granted" class="setting"
