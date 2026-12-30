@@ -403,11 +403,32 @@ watch(
   },
   { immediate: true },
 )
+// Report visible visits and real interactions, never the periodic data refresh.
+// No URL, key or pointer data leaves the browser.
+const visitEvents = ['visibilitychange', 'pointerdown', 'keydown', 'wheel']
+let lastVisit = 0,
+  visitAccount = ''
+function recordVisit(event?: Event) {
+  const id = me.value?.id
+  if (!id || document.hidden || (event && !event.isTrusted)) return
+  const at = Date.now()
+  if (id === visitAccount && at - lastVisit < 5 * 60_000) return
+  visitAccount = id
+  lastVisit = at
+  void api('me/activity', 'POST', {}).catch(() => {})
+}
 onMounted(async () => {
   document.addEventListener('keydown', shortcut)
   document.addEventListener('visibilitychange', refreshAccount)
+  for (const type of visitEvents)
+    document.addEventListener(type, recordVisit, { passive: true, capture: true })
   window.addEventListener('popstate', back)
-  await Promise.all([reload(), loadMe().catch((e) => (error.value = errMessage(e)))])
+  await Promise.all([
+    reload(),
+    loadMe()
+      .then(() => recordVisit())
+      .catch((e) => (error.value = errMessage(e))),
+  ])
   const id = new URLSearchParams(location.search).get('event')
   if (page.value === '/' && id && /^[a-zA-Z0-9-]+$/.test(id)) detail(id)
   timer = window.setInterval(() => {
@@ -418,6 +439,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   clearInterval(timer)
+  for (const type of visitEvents) document.removeEventListener(type, recordVisit, true)
   document.removeEventListener('keydown', shortcut)
   document.removeEventListener('visibilitychange', refreshAccount)
   window.removeEventListener('popstate', back)

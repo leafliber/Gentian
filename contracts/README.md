@@ -43,6 +43,7 @@
 | `POST /auth/passkeys/{register,login}/verify` | 提交对应的 WebAuthn 注册或断言 JSON，成功登录 |
 | `POST /auth/logout` | 撤销当前会话及此会话设备推送 |
 | `POST /me/email/{request,verify}` | 沿用上述邮箱格式，绑定到当前账号 |
+| `POST /me/activity` | 已登录页面在可见时首次打开、恢复可见或有用户交互时发送 `{}`，成功返回 `true`。账号由会话确定，时间由服务端生成。前端同一账号 5 分钟内不重复上报，定时刷新不触发上报 |
 | `POST /me/passkeys/register/{options,verify}` | 添加通行密钥，沿用上述注册格式 |
 | `DELETE /me/email`、`DELETE /me/passkeys/{id}` | 解绑，至少保留一种登录方式。解绑邮箱同时关闭邮件提醒 |
 
@@ -169,7 +170,7 @@
 | `POST /admin/games/{game}/art/refresh` | 同步更新两张官方图，保留自定义图。重复刷新返回 409，上游不可用或部分失败返回 502。可查询管理状态获取具体结果 |
 | `PUT /admin/games/{game}/art/{slot}` | 以原始二进制请求体上传单张 PNG、JPEG 或静态 WebP。位置为 `icon` 或 `cover`。格式或尺寸不符返回 400，超过 8 MiB 返回 413 |
 | `DELETE /admin/games/{game}/art/{slot}` | 移除对应位置的自定义图，恢复最近可用的官方图片，无官方图时回退内置图片 |
-| `GET /admin/users` | 可选 `page`、`q`（用户 ID 片段或完整邮箱）和 `channel`（`email`、`push`、`calendar`、`paused`）。返回脱敏邮箱、渠道状态、订阅偏好及数量统计，不返回任何登录凭据、推送地址或日历链接 |
+| `GET /admin/users` | 可选 `page`、`q`（用户 ID 片段或完整邮箱）、`channel`（`email`、`push`、`calendar`、`paused`）、`activity` 和 `minIdleDays`。返回脱敏邮箱、渠道状态、订阅偏好、活跃记录及人数统计，不返回任何登录凭据、推送地址或日历链接 |
 | `PUT /admin/users/{id}/notifications` | `{"paused":true}` 暂停邮件和推送，`false` 恢复。订阅偏好和私人日历不变。用户通过 `GET /me` 的 `notificationsPaused` 获取状态 |
 | `GET /admin/smtp` | 返回 `enabled`、`host`、`port`、`security`、`user`、`from`、`revision` 和 `hasPassword`。不返回密码。版本 0 代表尚未在后台保存 |
 | `GET /admin/smtp/preview` | 返回邮件示例数组，每项含 `name`、`subject`、`preview`、`text` 和 `html`。使用固定示例和站点公开地址，HTML 内嵌图标并停用链接。无需启用 SMTP，不读取收件人或发送邮件 |
@@ -180,6 +181,19 @@
 | `POST /admin/sync` | 异步唤醒所有未暂停的采集任务，成功仅表示已安排 |
 
 分页从 `page=1` 开始，除修订历史外每页 15 条，响应包含 `page`、`size`、`total` 和 `items`（详情页用 `logs`）。公告状态为 `queued`、`processing`、`ai`、`rules`、`retry`、`skipped`。时间戳以 Unix 秒表示，`trace.duration` 的单位是毫秒。
+
+`GET /admin/users` 的 `activityCounts` 按搜索和渠道统计所有分页的账号数。每个账号只属于下表中的一组。`activity` 选择分组，`minIdleDays` 指定连续无记录的最少天数（正整数）。两者同时指定时取交集，影响 `total` 和 `items`，不改变 `activityCounts`。无效分组或天数返回 400。
+
+| `activity` | 判定规则，每天按 86400 秒计算 |
+| --- | --- |
+| `week` | 距上次主动活跃不足 7 天 |
+| `month` | 距上次主动活跃已满 7 天、不足 30 天 |
+| `service` | 近 30 天仅有日历同步或助手调用 |
+| `quiet` | 连续 30–89 天无上述记录 |
+| `inactive` | 连续至少 90 天无上述记录 |
+| `observing` | 观察不足 30 天且尚无记录 |
+
+每项附带分组 `activity`、观察起点 `observedSince`、最近登录 `lastLogin`、最近主动活跃 `lastActive`（包含登录）、最近日历同步 `lastCalendar`、最近助手调用 `lastAssistant`，未记录的时间为 0。`lastSession` 仍表示当前有效会话中最晚的创建时间。`idleDays` 从最近一次主动活跃、日历同步、助手调用或观察起点中最晚的一项算起，取已满的天数。
 
 `trace.reads[].candidates` 是单次模型请求返回的候选，空数组表示没有候选，`null` 表示没有可读的结构化结果。`trace.results` 是本轮处理后、跨公告核对前该公告的日程快照，包含规则结果、历史记录和取消项。`trace.retained` 列出这一轮沿用的日程 ID，旧日志可能没有该字段。即使本轮状态为 `skipped`，快照也可能保留已有日程。
 

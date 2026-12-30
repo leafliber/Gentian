@@ -267,6 +267,10 @@ func (a *App) handler() http.Handler {
 				limit = uploadLimit
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			if strings.HasPrefix(r.URL.Path, "/api/v1/me/") {
+				a.accountAction(w, r, mux)
+				return
+			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+a.admin)) != 1 {

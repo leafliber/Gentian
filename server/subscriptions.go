@@ -464,6 +464,10 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 	tag := "\"" + hex.EncodeToString(hash[:]) + "\""
 	w.Header().Set("ETag", tag)
 	w.Header().Set("Cache-Control", "private, no-cache")
+	// A conditional GET is a successful sync even if the feed is unchanged.
+	if r.Method == http.MethodGet {
+		a.calendarAccess(uid)
+	}
 	if r.Header.Get("If-None-Match") == tag {
 		w.WriteHeader(304)
 		return

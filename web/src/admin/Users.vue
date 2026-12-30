@@ -1,11 +1,32 @@
 <script setup lang="ts">
 import SelectMenu from '../SelectMenu.vue'
-import { ref } from 'vue'
-import { Search, ChevronDown, ChevronUp, BellOff, Bell, Users, RotateCcw } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import {
+  Search,
+  ChevronDown,
+  ChevronUp,
+  BellOff,
+  Bell,
+  Users,
+  RotateCcw,
+  ChartNoAxesColumn,
+  Info,
+} from '@lucide/vue'
 import { choicesFor } from '../store'
 import { labels } from '../api'
 import { codeSummary } from '../codes'
-import { useResource, status, busy, change, stamp, gameName, type Page, type UserRow } from './manage'
+import {
+  useResource,
+  status,
+  busy,
+  change,
+  stamp,
+  gameName,
+  activityLabels,
+  type Activity,
+  type UserPage,
+  type UserRow,
+} from './manage'
 import Pager from './Pager.vue'
 const channels: Record<string, string> = {
   email: '邮件提醒',
@@ -13,26 +34,59 @@ const channels: Record<string, string> = {
   calendar: '私人日历',
   paused: '通知已暂停',
 }
-const channelChoices = choicesFor(channels, '全部账号')
+const channelChoices = choicesFor(channels, '全部渠道')
+const activityChoices = [
+  ...choicesFor(activityLabels, '全部活跃状态'),
+  { value: 180, label: '未活跃 ≥ 180 天' },
+  { value: 365, label: '未活跃 ≥ 365 天' },
+]
+const explain = ref(false)
 const search = ref(''),
   q = ref(''),
   channel = ref(''),
+  activity = ref<Activity | number | ''>(''),
   page = ref(1),
   selected = ref('')
-const { data, failure } = useResource<Page<UserRow>>(
-  () => 'users?' + new URLSearchParams({ channel: channel.value, q: q.value, page: String(page.value) }),
+const { data, failure } = useResource<UserPage>(
+  () =>
+    'users?' +
+    new URLSearchParams({
+      channel: channel.value,
+      ...(typeof activity.value === 'number'
+        ? { minIdleDays: String(activity.value) }
+        : { activity: activity.value }),
+      q: q.value,
+      page: String(page.value),
+    }),
 )
+const count = computed(
+  () => data.value && Object.values(data.value.activityCounts).reduce((n, v) => n + v, 0),
+)
+function activityNote(u: UserRow) {
+  switch (u.activity) {
+    case 'observing':
+      return u.idleDays ? '已观察 ' + u.idleDays + ' 天' : '暂无记录'
+    case 'quiet':
+    case 'inactive':
+      return '连续 ' + u.idleDays + ' 天'
+    case 'service':
+      return stamp(Math.max(u.lastCalendar, u.lastAssistant))
+    default:
+      return stamp(u.lastActive)
+  }
+}
 function reset() {
   search.value = ''
-  apply('')
+  apply('', '')
 }
 function changePage(n: number) {
   page.value = n
   selected.value = ''
   window.scrollTo({ top: 0 })
 }
-function apply(filter: string) {
+function apply(filter: string, band = activity.value) {
   channel.value = filter
+  activity.value = band
   page.value = 1
   selected.value = ''
   q.value = search.value.trim()
@@ -71,7 +125,7 @@ const minutes = (m: number) =>
       </button>
     </div>
     <section class="panel">
-      <div class="admin-tools">
+      <div class="admin-tools user-filters">
         <form class="admin-query" role="search" @submit.prevent="apply(channel)">
           <input
             type="search"
@@ -89,8 +143,50 @@ const minutes = (m: number) =>
           :options="channelChoices"
           @update:model-value="apply($event)"
         />
-        <button class="quiet" @click="reset"><RotateCcw />重置</button>
+        <SelectMenu
+          label="按活跃状态筛选"
+          :model-value="activity"
+          :options="activityChoices"
+          @update:model-value="apply(channel, $event)"
+        />
+        <button class="quiet" aria-label="重置" @click="reset"><RotateCcw /><span>重置</span></button>
       </div>
+      <section class="activity-overview" aria-label="活跃分布">
+        <div class="bar">
+          <h2>
+            <ChartNoAxesColumn />活跃分布<span v-if="count !== undefined">{{ count }} 个账号</span>
+          </h2>
+          <button class="admin-link" :aria-expanded="explain" @click="explain = !explain">
+            <Info />统计说明
+          </button>
+        </div>
+        <p v-if="explain" class="hint">
+          人数随搜索和渠道变化，点击分组可筛选或取消。登录、前台访问和账号操作计为主动活跃。近 30
+          天仅同步私人日历或调用 AI 助手的账号单独统计。网页自动刷新和通知投递不计入活跃。
+          已有账号从监控上线时开始观察。没有记录的账号先显示为「观察中」，连续满 30
+          天无记录才计为未活跃。
+        </p>
+        <div class="activity-bar" aria-hidden="true">
+          <i
+            v-for="(_, id) in activityLabels"
+            :key="id"
+            :data-band="id"
+            :style="{ flexGrow: data?.activityCounts[id] || 0 }"
+          />
+        </div>
+        <div class="activity-groups">
+          <button
+            v-for="(label, id) in activityLabels"
+            :key="id"
+            :data-band="id"
+            :aria-pressed="activity === id"
+            @click="apply(channel, activity === id ? '' : id)"
+          >
+            <span><i class="admin-lamp" />{{ label }}</span
+            ><b>{{ data?.activityCounts[id] ?? '—' }}</b>
+          </button>
+        </div>
+      </section>
       <div v-if="failure" class="board error" role="alert">{{ failure }}</div>
       <template v-if="data">
         <div v-if="!data.items.length" class="admin-empty">
@@ -107,7 +203,7 @@ const minutes = (m: number) =>
               ><b>{{ u.email || '通行密钥账号' }}</b
               ><small>ID · {{ u.id.slice(0, 12) }}</small></span
             >
-            <span
+            <span class="user-games"
               >{{ Object.keys(u.prefs.games || {}).length }} 款游戏<small
                 >单项设置 {{ Object.keys(u.prefs.overrides || {}).length }} 条</small
               ></span
@@ -117,8 +213,12 @@ const minutes = (m: number) =>
                 .filter(Boolean)
                 .join(' · ') || '未开通渠道'
             }}</span>
-            <span class="admin-tag" :class="u.paused ? 'retry' : 'ai'">{{
-              u.paused ? '通知已暂停' : '正常'
+            <span class="user-activity" :data-band="u.activity">
+              <i class="admin-lamp" />{{ activityLabels[u.activity]
+              }}<small>{{ activityNote(u) }}</small>
+            </span>
+            <span class="admin-tag notification-state" :class="u.paused ? 'retry' : 'muted'">{{
+              u.paused ? '通知已暂停' : '未暂停'
             }}</span>
             <ChevronUp v-if="selected === u.id" /><ChevronDown v-else />
           </button>
@@ -128,6 +228,16 @@ const minutes = (m: number) =>
               <dd>{{ u.id }}</dd>
               <dt>注册时间</dt>
               <dd>{{ stamp(u.created, true) }}</dd>
+              <dt>开始观察</dt>
+              <dd>{{ stamp(u.observedSince, true) }}</dd>
+              <dt>最近主动活跃</dt>
+              <dd>{{ stamp(u.lastActive, true) }}</dd>
+              <dt>最近登录</dt>
+              <dd>{{ stamp(u.lastLogin, true) }}</dd>
+              <dt>最近日历同步</dt>
+              <dd>{{ stamp(u.lastCalendar, true) }}</dd>
+              <dt>最近助手调用</dt>
+              <dd>{{ stamp(u.lastAssistant, true) }}</dd>
               <dt>最近有效会话</dt>
               <dd>{{ stamp(u.lastSession, true) }}</dd>
               <dt>通行密钥</dt>
@@ -164,6 +274,8 @@ const minutes = (m: number) =>
       </template>
       <div class="admin-empty" v-else-if="!failure">正在加载账号…</div>
     </section>
-    <p class="hint">邮箱已脱敏。暂停通知只影响邮件和浏览器推送，保留登录、订阅设置和私人日历。</p>
+    <p class="hint">
+      活跃状态仅用于统计。暂停通知只影响邮件和浏览器推送，保留登录、订阅设置和私人日历。
+    </p>
   </div>
 </template>

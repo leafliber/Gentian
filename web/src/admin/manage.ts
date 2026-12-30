@@ -106,6 +106,18 @@ export interface Status {
   week: { day: string; calls: number }[]
   channels: Record<string, number>
 }
+export const activityLabels = {
+  week: '近 7 天活跃',
+  month: '7–29 天前活跃',
+  service: '仅日历或助手',
+  quiet: '30–89 天未活跃',
+  inactive: '未活跃 ≥ 90 天',
+  observing: '观察中',
+}
+export type Activity = keyof typeof activityLabels
+export interface UserPage extends Page<UserRow> {
+  activityCounts: Record<Activity, number>
+}
 export interface UserRow {
   id: string
   email: string
@@ -115,6 +127,13 @@ export interface UserRow {
   created: number
   paused: boolean
   lastSession: number
+  activity: Activity
+  observedSince: number
+  lastLogin: number
+  lastActive: number
+  lastCalendar: number
+  lastAssistant: number
+  idleDays: number
   prefs: Partial<Prefs>
 }
 export interface HistoryItem {
@@ -314,6 +333,7 @@ export function useResource<T>(endpoint: () => string) {
   async function load(clear = false) {
     const id = ++version
     if (clear) data.value = undefined
+    if (!url.value) return
     try {
       const result = await adminRequest<T>(url.value, 'GET')
       if (id === version) {

@@ -297,6 +297,7 @@ func (a *App) syncOne(w http.ResponseWriter, r *http.Request) {
 }
 
 type userRow struct {
+	userActivity
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	Created     int64  `json:"created"`
@@ -310,13 +311,30 @@ type userRow struct {
 
 func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	p := filters(r)
-	clause := " FROM accounts a WHERE 1=1"
-	var args []any
+	q := r.URL.Query()
+	activity := q.Get("activity")
+	counts := map[string]int{"week": 0, "month": 0, "service": 0, "quiet": 0, "inactive": 0, "observing": 0}
+	if _, ok := counts[activity]; activity != "" && !ok {
+		fail(w, 400, "请选择有效的活跃状态")
+		return
+	}
+	var minIdleDays uint32
+	if raw := q.Get("minIdleDays"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || n == 0 {
+			fail(w, 400, "未活跃天数应为正整数")
+			return
+		}
+		minIdleDays = uint32(n)
+	}
+	at := now()
+	clause := " FROM accounts a JOIN activity t ON t.uid=a.id WHERE 1=1"
+	args := activityCutoffs(at)
 	if p.search != "" {
 		clause += " AND (instr(lower(a.id),lower(?)) OR lower(a.email)=lower(?))"
 		args = append(args, p.search, p.search)
 	}
-	switch r.URL.Query().Get("channel") {
+	switch q.Get("channel") {
 	case "email":
 		clause += " AND json_extract(prefs,'$.email')=1"
 	case "calendar":
@@ -326,14 +344,35 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	case "paused":
 		clause += " AND a.id IN (SELECT uid FROM paused_notifications)"
 	}
-	var total int
-	if internal(w, a.db.QueryRow("SELECT count(*)"+clause, args...).Scan(&total)) {
+	// Keep the distribution and page in one snapshot. Counts reflect search
+	// and channel filters, before selecting a single activity band.
+	tx, e := a.db.Begin()
+	if internal(w, e) {
 		return
 	}
-	rows, e := a.db.Query(`SELECT a.id,coalesce(a.email,''),a.created,a.prefs,a.calendar IS NOT NULL,
+	defer tx.Rollback()
+	total, e := countActivity(tx, clause, args, counts)
+	if internal(w, e) {
+		return
+	}
+	if activity != "" {
+		clause += " AND t.band=?"
+		args = append(args, activity)
+		total = counts[activity]
+	}
+	if minIdleDays > 0 {
+		clause += " AND t.idle_since<=?"
+		args = append(args, idleCutoff(at, minIdleDays))
+		if internal(w, tx.QueryRow(activityGroups+"SELECT count(*)"+clause, args...).Scan(&total)) {
+			return
+		}
+	}
+	rows, e := tx.Query(activityGroups+`SELECT a.id,coalesce(a.email,''),a.created,a.prefs,a.calendar IS NOT NULL,
  (SELECT count(*) FROM passkeys WHERE uid=a.id),(SELECT count(*) FROM devices WHERE uid=a.id),
  coalesce((SELECT max(created) FROM sessions WHERE uid=a.id AND expires>unixepoch()),0),
- EXISTS(SELECT 1 FROM paused_notifications WHERE uid=a.id)`+clause+" ORDER BY a.created DESC,a.id LIMIT ? OFFSET ?", append(args, p.size, (p.page-1)*p.size)...)
+ EXISTS(SELECT 1 FROM paused_notifications WHERE uid=a.id),
+ t.band,t.observed_since,t.last_login,t.last_active,t.last_calendar,t.last_assistant,t.idle_since`+
+		clause+" ORDER BY a.created DESC,a.id LIMIT ? OFFSET ?", append(args, p.size, (p.page-1)*p.size)...)
 	if internal(w, e) {
 		return
 	}
@@ -342,17 +381,20 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var u userRow
 		var raw string
-		if internal(w, rows.Scan(&u.ID, &u.Email, &u.Created, &raw, &u.Calendar, &u.Keys, &u.Devices, &u.LastSession, &u.Paused)) || internal(w, json.Unmarshal([]byte(raw), &u.Prefs)) {
+		var idleSince int64
+		if internal(w, rows.Scan(&u.ID, &u.Email, &u.Created, &raw, &u.Calendar, &u.Keys, &u.Devices, &u.LastSession, &u.Paused,
+			&u.Activity, &u.ObservedSince, &u.LastLogin, &u.LastActive, &u.LastCalendar, &u.LastAssistant, &idleSince)) || internal(w, json.Unmarshal([]byte(raw), &u.Prefs)) {
 			return
 		}
+		u.IdleDays = max(0, at-idleSince) / 86400
 		if u.Email != "" {
 			prefix, domain, _ := strings.Cut(u.Email, "@")
 			u.Email = cut(prefix, 1) + "***@" + domain
 		}
 		list = append(list, u)
 	}
-	if !internal(w, rows.Err()) {
-		p.respond(w, list, total)
+	if !internal(w, rows.Err()) && !internal(w, tx.Commit()) {
+		respond(w, map[string]any{"total": total, "page": p.page, "size": p.size, "items": list, "activityCounts": counts})
 	}
 }
 

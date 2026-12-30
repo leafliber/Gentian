@@ -27,6 +27,7 @@ func (a *App) authRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", a.detach)
 	m.HandleFunc("DELETE /api/v1/me/email", a.detach)
 	m.HandleFunc("GET /api/v1/me", a.me)
+	m.HandleFunc("POST /api/v1/me/activity", a.visit)
 }
 func (a *App) cookie(w http.ResponseWriter, name, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: "gt_" + name, Value: value, MaxAge: age, Path: "/", Secure: strings.HasPrefix(a.origin, "https:"), HttpOnly: true, SameSite: http.SameSiteLaxMode})
