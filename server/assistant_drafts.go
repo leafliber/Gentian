@@ -245,7 +245,7 @@ func (s *assistantSession) preview(in subscriptionEdit) (map[string]any, error) 
 
 func (s *assistantSession) newDraft(body draftBody, rev int) (toolResult, error) {
 	id := token()
-	_, err := s.tx.Exec("INSERT INTO assistant_drafts VALUES(?,?,?,?,?)", id, s.id, rev, pack(body), now()+600)
+	_, err := s.tx.Exec("INSERT INTO assistant_drafts(token_hash,grant_id,rev,change,expires) VALUES(?,?,?,?,?)", digest(id), s.id, rev, pack(body), now()+600)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (a *App) reviewDraft(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id := r.PathValue("id")
+	hash := digest(r.PathValue("id"))
 	tx, err := a.db.Begin()
 	if internal(w, err) {
 		return
@@ -284,7 +284,7 @@ func (a *App) reviewDraft(w http.ResponseWriter, r *http.Request) {
 	var expires int64
 	err = tx.QueryRow(`SELECT d.grant_id,c.name,d.rev,d.change,d.expires,g.games,g.writable,g.writes FROM assistant_drafts d
  JOIN assistant_grants g ON g.id=d.grant_id JOIN assistant_clients c ON c.id=g.client
- WHERE d.id=? AND g.uid=? AND g.audience=? AND g.expires>? AND d.expires>?`, id, uid, a.origin+"/mcp", now(), now()).Scan(&g, &client, &rev, &raw, &expires, &allowed, &writable, &extras)
+ WHERE d.token_hash=? AND g.uid=? AND g.audience=? AND g.expires>? AND d.expires>?`, hash, uid, a.origin+"/mcp", now(), now()).Scan(&g, &client, &rev, &raw, &expires, &allowed, &writable, &extras)
 	if err == sql.ErrNoRows {
 		fail(w, 404, "调整已失效、已处理或属于其他账号")
 		return
@@ -295,7 +295,7 @@ func (a *App) reviewDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Approve != nil {
-		if _, err = tx.Exec("DELETE FROM assistant_drafts WHERE id=?", id); internal(w, err) {
+		if _, err = tx.Exec("DELETE FROM assistant_drafts WHERE token_hash=?", hash); internal(w, err) {
 			return
 		}
 		if !*in.Approve {

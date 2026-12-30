@@ -219,6 +219,14 @@ func TestAssistantDraftOnceAndConflicts(t *testing.T) {
 	f := newAssistantFixture(t, false)
 	f.tool("set_completion", map[string]any{"instance": "ys", "done": true, "version": 0}, true)
 	first, second := f.draft("ys"), f.draft("ak")
+	raw := strings.TrimPrefix(first, "drafts/")
+	if sqlCount(t, f.a, "assistant_drafts WHERE token_hash=?", digest(raw)) != 1 ||
+		sqlCount(t, f.a, "assistant_drafts WHERE token_hash=?", raw) != 0 {
+		t.Fatal("draft identifier was not digested")
+	}
+	if call(f.a, "GET", "me/drafts/"+digest(raw), "", "", f.owner).Code != 404 {
+		t.Fatal("a stored digest must not work as a confirmation link")
+	}
 	ok := map[string]any{"approve": true}
 	for range 2 {
 		if call(f.a, "GET", "me/"+first, "", "", f.owner).Code != 200 || call(f.a, "GET", "me/"+first, "", "", f.other).Code != 404 {

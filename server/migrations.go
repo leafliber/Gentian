@@ -103,6 +103,13 @@ func upgradeSchema(tx *sql.Tx, steps []string) error {
 			if _, err = tx.Exec(step); err != nil {
 				return fmt.Errorf("migration %d: %w", i+1, err)
 			}
+			// SQLite has no built-in SHA-256. Convert the draft keys with
+			// the same digest function used by the HTTP handlers.
+			if i+1 == 12 {
+				if err = hashDraftTokens(tx); err != nil {
+					return fmt.Errorf("migration 12: %w", err)
+				}
+			}
 		}
 	}
 	want, err := schemaObjects(ref)
@@ -118,4 +125,29 @@ func upgradeSchema(tx *sql.Tx, steps []string) error {
 	}
 	_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", len(steps)))
 	return err
+}
+
+func hashDraftTokens(tx *sql.Tx) error {
+	rows, err := tx.Query("SELECT token_hash FROM assistant_drafts")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var tokens []string
+	for rows.Next() {
+		var token string
+		if err = rows.Scan(&token); err != nil {
+			return err
+		}
+		tokens = append(tokens, token)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		if _, err = tx.Exec("UPDATE assistant_drafts SET token_hash=? WHERE token_hash=?", digest(token), token); err != nil {
+			return err
+		}
+	}
+	return nil
 }
