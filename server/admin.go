@@ -289,11 +289,35 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 
 func denyRedirect(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 
-// Use the same pinning policy for web-configured SMTP, Responses and push.
+// Treat protocol, transition, test and documentation ranges conservatively.
+// See the IANA IPv4 and IPv6 special-purpose address registries. Restricting
+// IPv6 to the allocated global unicast block also excludes NAT64 prefixes.
+var ipv6Global = netip.MustParsePrefix("2000::/3")
+var specialDestinations = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3ffe::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+// Media, Responses, push and web-configured SMTP share this policy.
 func publicIP(ip netip.Addr) bool {
+	if ip.Zone() != "" {
+		return false
+	}
 	ip = ip.Unmap()
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() &&
-		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("64:ff9b::/96").Contains(ip)
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && (ip.Is4() || ipv6Global.Contains(ip)) &&
+		!includes(specialDestinations, ip)
 }
 
 func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -306,12 +330,16 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 		return nil, err
 	}
 	dial := net.Dialer{Timeout: 10 * time.Second}
+	return dialPublicIPs(ctx, network, port, ips, dial.DialContext)
+}
+
+// Dial a checked literal, never the name again after resolving it.
+func dialPublicIPs(ctx context.Context, network, port string, ips []netip.Addr, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	for _, ip := range ips {
-		ip = ip.Unmap()
 		if !publicIP(ip) {
 			continue
 		}
-		conn, e := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		conn, e := dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		if e == nil {
 			return conn, nil
 		}

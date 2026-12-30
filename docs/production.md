@@ -54,6 +54,7 @@ restic version
 - 受管部署模板默认仅允许回环地址访问管理入口。远程管理前将自己的固定公网 IP 或 VPN 网段加入 `ADMIN_ALLOWED_CIDRS`，例如单个 IPv4 使用 `/32`，多个网段用逗号分隔。拒绝的请求返回 404，通过来源检查后管理 API 仍要求令牌。清空此值会取消来源限制。
 - 来源限流按单个 IPv4 地址或 IPv6 的 `/64` 前缀计数，后台白名单仍按完整地址匹配。可信代理链从右向左最多检查 16 跳，遇到第一个非代理地址即停止。同一出口的管理员可能共享失败次数。
 - 管理令牌从首次失败起按 5 分钟计数。累计失败 20 次后，该来源的管理 API 请求在窗口结束前统一返回 429，即使令牌正确也需等待。响应头 `Retry-After` 给出剩余秒数。超限请求不会延长等待时间。
+- 公告、图片和兑换码采集直接连接经检查的公网地址，禁用自动跳转，忽略 `HTTP_PROXY`、`HTTPS_PROXY` 等环境代理。升级前请确认容器可直连所需上游。地址检查参考 IANA 的 [IPv4 特殊用途地址表](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) 和 [IPv6 地址空间](https://www.iana.org/assignments/ipv6-address-space/ipv6-address-space.xhtml)。部署时指定的 SMTP 中继仍可使用内网地址。
 - 代理应覆盖浏览器传入的 `X-Forwarded-For`。如果域名额外启用 CDN 反代，在代理层先配置可信 CDN 来源和真实客户端地址。仅使用 R2 备份无需开启 CDN 代理。对私人日历 `/cal/`、授权 `/oauth/`、`/mcp`、`/subscriptions/confirm`、`/api/v1/me/assistants/` 和 `/api/v1/me/drafts/` 禁用日志和共享缓存，同时检查 CDN、APM 和上游代理。避免记录完整日历地址、令牌、Cookie 和验证码。
 
 ## Cloudflare R2 异地备份

@@ -171,7 +171,7 @@ func openApp(dir, origin string) (*App, error) {
 			a.extraPushHosts = append(a.extraPushHosts, h)
 		}
 	}
-	a.media = &http.Client{CheckRedirect: denyRedirect, Timeout: 20 * time.Second}
+	a.media = &http.Client{Transport: safeTransport(), CheckRedirect: denyRedirect, Timeout: 20 * time.Second}
 	if err = a.openStorage(); err != nil {
 		return nil, err
 	}
