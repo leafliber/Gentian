@@ -51,7 +51,9 @@ restic version
 
 - 参考 [Nginx 配置](../deploy/nginx.conf.example)，在宿主机同机反代到 `127.0.0.1:8080`。先配置域名、证书和证书续期。若外部已有反代，不需要另起 Nginx 容器。保持 `PUBLIC_URL` 与浏览器实际来源一致。切换域名会影响 Passkey 与私人日历地址。
 - [站点模板](../deploy/site.env.example)指定了网桥子网、网关和可信代理。若地址冲突，需要同时修改 `GENTIAN_SUBNET`、`GENTIAN_GATEWAY` 与 `TRUSTED_PROXIES`。确认应用看到的反代直连地址与可信网段一致。直连请求忽略转发头，来自可信代理的地址链从右向左处理。不要信任所有来源。[MDN 转发地址说明](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For)
-- 默认管理入口仅允许回环地址。远程管理前将自己的固定公网 IP 或 VPN 网段加入 `ADMIN_ALLOWED_CIDRS`，例如单个 IPv4 使用 `/32`，多个网段用逗号分隔。拒绝的请求返回 404，通过来源检查后管理 API 仍要求令牌。清空此值会取消来源限制。失败令牌尝试按来源限制为 5 分钟 20 次，有效令牌仍能登录。
+- 受管部署模板默认仅允许回环地址访问管理入口。远程管理前将自己的固定公网 IP 或 VPN 网段加入 `ADMIN_ALLOWED_CIDRS`，例如单个 IPv4 使用 `/32`，多个网段用逗号分隔。拒绝的请求返回 404，通过来源检查后管理 API 仍要求令牌。清空此值会取消来源限制。
+- 来源限流按单个 IPv4 地址或 IPv6 的 `/64` 前缀计数，后台白名单仍按完整地址匹配。可信代理链从右向左最多检查 16 跳，遇到第一个非代理地址即停止。同一出口的管理员可能共享失败次数。
+- 管理令牌从首次失败起按 5 分钟计数。累计失败 20 次后，该来源的管理 API 请求在窗口结束前统一返回 429，即使令牌正确也需等待。响应头 `Retry-After` 给出剩余秒数。超限请求不会延长等待时间。
 - 代理应覆盖浏览器传入的 `X-Forwarded-For`。如果域名额外启用 CDN 反代，在代理层先配置可信 CDN 来源和真实客户端地址。仅使用 R2 备份无需开启 CDN 代理。对私人日历 `/cal/`、授权 `/oauth/`、`/mcp`、`/subscriptions/confirm`、`/api/v1/me/assistants/` 和 `/api/v1/me/drafts/` 禁用日志和共享缓存，同时检查 CDN、APM 和上游代理。避免记录完整日历地址、令牌、Cookie 和验证码。
 
 ## Cloudflare R2 异地备份

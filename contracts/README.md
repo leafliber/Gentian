@@ -49,6 +49,8 @@
 
 管理登录方式要求 15 分钟内登录。会话失效返回 401，需要重新认证返回 403，账号或绑定冲突返回 409，限频返回 429。未配置 SMTP 时请求验证码返回 503。
 
+所有按来源计数的接口对 IPv4 使用单个地址，对 IPv6 使用 `/64` 前缀。申请验证码时，每个来源每 10 分钟限 15 次，每个邮箱每分钟限 1 次、每小时限 8 次。全站登录与绑定邮箱共用每分钟 60 次、每小时 300 次的发信额度。被限流拒绝的请求不消耗全站发信额度。
+
 ## 私人订阅
 
 `PUT /me/code-marks/{码 ID}` 接受 `{"done":true}` 或 `{"done":false}`，仅修改当前账号的一条标记。`GET /me` 返回账号的 `codeMarks`，公开数据不含个人状态。
@@ -134,6 +136,8 @@
 
 站点根路径提供 `/.well-known/oauth-authorization-server` 和 `/.well-known/oauth-protected-resource/mcp`。`/oauth/authorize` 是站内授权页。外部注册 `POST /oauth/register` 使用 JSON，`POST /oauth/token` 和 `POST /oauth/revoke` 使用表单，`/mcp` 使用 Streamable HTTP 与 Bearer 令牌。这四个外部端点不使用站内写请求头，会话 Cookie 不能代替 MCP 凭据。
 
+每个来源每小时最多请求注册 24 次，全站每小时最多新增 120 个客户端。已有 10,000 个客户端时停止接受新注册。超限返回 429 和 `slow_down`。注册满 24 小时且没有关联授权或待确认授权请求的客户端会被清理，需要时可重新注册。
+
 授权码绑定回调地址、客户端、PKCE S256 和本站 MCP 资源。`subscriptions:read` 允许查询和生成待确认预览。`writable` 仅代表原周期任务写入权限 `completion:write`。`writes` 是独立勾选的额外权限数组，只接受本次授权页提供的选项。确认前所有写入默认关闭。每次调用在事务内核对授权、账号和游戏范围。
 
 | 工具 | 授权与参数 |
@@ -155,7 +159,7 @@
 
 管理看板的 `storage` 包含应用版本 `build`、数据库版本 `schema`、数据根目录 `root`、SQLite 主文件大小 `database`、辅助文件大小 `sidecars`，以及 `uploads`、`cache` 各自的 `files` 和 `bytes`。大小单位为字节。图片统计只计入当前识别的游戏图片。公开接口不返回本机路径或密钥。
 
-全部管理请求须带 `Authorization: Bearer <管理令牌>`，写请求仍需来源和 `X-Gentian`。管理令牌与浏览器登录会话各自独立。
+全部管理请求须带 `Authorization: Bearer <管理令牌>`，写请求仍需来源和 `X-Gentian`。管理令牌与浏览器登录会话各自独立。同一来源从首次失败起 5 分钟内累计失败 20 次后，后续管理 API 请求在该窗口结束前统一返回 429，`Retry-After` 表示剩余秒数。成功请求不计入失败次数。
 
 | 方法与路径 | 响应或动作 |
 | --- | --- |

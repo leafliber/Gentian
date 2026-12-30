@@ -133,14 +133,6 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	a.cookie(w, "challenge", "", -1)
 	respond(w, true)
 }
-func (a *App) limit(k string, n, ttl int) bool {
-	res, e := a.db.Exec(`INSERT INTO limits VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END WHERE count<? OR expires<=?`, digest(k), now()+int64(ttl), now(), now(), n, now())
-	if e != nil {
-		return false
-	}
-	affected, _ := res.RowsAffected()
-	return affected == 1
-}
 func (a *App) checkPurpose(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if strings.HasPrefix(r.URL.Path, "/api/v1/me/") {
 		id := a.recent(w, r)
@@ -176,7 +168,7 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "邮箱地址无效")
 		return
 	}
-	if !a.limit("mail-ip"+a.access.client(r).String(), 15, 600) || !a.limit("mail-address"+email, 1, 60) || !a.limit("mail-hour"+email, 8, 3600) {
+	if !a.allowEmailCode(a.access.rateKey(r), email) {
 		fail(w, 429, "发送过于频繁，请稍后重试")
 		return
 	}
@@ -209,7 +201,7 @@ func (a *App) verifyCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.limit("mail-verify:"+a.access.client(r).String(), 90, 300) {
+	if !a.limit("mail-verify:"+a.access.rateKey(r), 90, 300) {
 		fail(w, 429, "验证过于频繁，请稍后重试")
 		return
 	}
@@ -294,7 +286,7 @@ func (a *App) keyOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.limit("pk"+a.access.client(r).String(), 60, 300) {
+	if !a.limit("pk"+a.access.rateKey(r), 60, 300) {
 		fail(w, 429, "请稍后再试")
 		return
 	}

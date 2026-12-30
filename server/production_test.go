@@ -99,13 +99,23 @@ func TestTrustBoundaries(t *testing.T) {
 }
 func TestAdminRate(t *testing.T) {
 	a := testApp(t)
-	for range 20 {
+	for range adminFailureLimit {
+		if call(a, "GET", "admin/status", "", a.admin).Code != 200 {
+			t.Fatal("valid reads consumed the failure budget")
+		}
 		if call(a, "GET", "admin/status", "", "bad").Code != 401 {
 			t.Fatal("failed token")
 		}
 	}
-	if call(a, "GET", "admin/status", "", "bad").Code != 429 || call(a, "GET", "admin/status", "", a.admin).Code != 200 {
-		t.Fatal("admin rate limit")
+	for _, token := range []string{"bad", a.admin} {
+		w := call(a, "GET", "admin/status", "", token)
+		if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+			t.Fatal("admin cooldown was bypassed", w.Code)
+		}
+	}
+	storageExec(t, a.db, "UPDATE limits SET expires=unixepoch()")
+	if call(a, "GET", "admin/status", "", a.admin).Code != 200 || call(a, "GET", "admin/status", "", "bad").Code != 401 {
+		t.Fatal("admin lockout did not expire")
 	}
 }
 

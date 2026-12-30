@@ -57,22 +57,46 @@ func (p accessPolicy) client(r *http.Request) netip.Addr {
 	if !includes(p.proxies, ip) {
 		return ip
 	}
-	chain := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
-	if len(chain) > 2048 {
+	// Read the trusted suffix only. A long, untrusted prefix must not
+	// override the address appended by the nearest trusted proxy.
+	const maxHops = 16
+	lines := r.Header.Values("X-Forwarded-For")
+	if len(lines) == 0 {
 		return netip.Addr{}
 	}
-	ips := strings.Split(chain, ",")
-	for i := len(ips) - 1; i >= 0; i-- {
-		ip, err = netip.ParseAddr(strings.TrimSpace(ips[i]))
-		if err != nil || ip.Zone() != "" {
-			return netip.Addr{}
-		}
-		ip = ip.Unmap()
-		if !includes(p.proxies, ip) {
-			return ip
+	hops := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := lines[i]
+		for {
+			if hops >= maxHops {
+				return netip.Addr{}
+			}
+			hops++
+			comma := strings.LastIndexByte(line, ',')
+			ip, err = netip.ParseAddr(strings.TrimSpace(line[comma+1:]))
+			if err != nil || ip.Zone() != "" {
+				return netip.Addr{}
+			}
+			ip = ip.Unmap()
+			if !includes(p.proxies, ip) {
+				return ip
+			}
+			if comma < 0 {
+				break
+			}
+			line = line[:comma]
 		}
 	}
 	return ip
+}
+
+// Aggregate IPv6 only for throttling. ACLs always use the exact peer.
+func (p accessPolicy) rateKey(r *http.Request) string {
+	ip := p.client(r)
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return ip.String()
 }
 
 func (p accessPolicy) allowAdmin(r *http.Request) bool {

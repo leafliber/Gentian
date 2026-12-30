@@ -24,7 +24,12 @@ const changeScope = "changes:write"
 var extraScopes = []string{eventScope, codeScope, changeScope}
 var assistantScopes = append([]string{readScope, writeScope}, extraScopes...)
 
-const grantLifetime = 90 * 86400
+const (
+	grantLifetime              = 90 * 86400
+	unusedClientLifetime       = 86400
+	clientRegistrationsPerHour = 120
+	maxAssistantClients        = 10000
+)
 
 var (
 	verifierPattern  = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
@@ -104,7 +109,12 @@ func (a *App) pruneAssistants() {
 	a.db.Exec("DELETE FROM assistant_snapshots WHERE expires<=?", t)
 	a.db.Exec("DELETE FROM assistant_drafts WHERE expires<=?", t)
 	a.db.Exec("DELETE FROM assistant_grants WHERE expires<=? OR (access_hash IS NULL AND created<=?)", t-86400*7, t-120)
-	a.db.Exec("DELETE FROM assistant_clients WHERE created<? AND NOT EXISTS (SELECT 1 FROM assistant_grants g WHERE g.client=assistant_clients.id)", t-grantLifetime)
+	// Keep issued grants and in-progress consent screens usable even if
+	// the registration passes its 24-hour deadline during approval.
+	a.db.Exec(`DELETE FROM assistant_clients WHERE created<=?
+		AND NOT EXISTS (SELECT 1 FROM assistant_grants g WHERE g.client=assistant_clients.id)
+		AND id NOT IN (SELECT json_extract(body,'$.Client') FROM challenges
+			WHERE kind='assistant' AND expires>? AND json_extract(body,'$.Client') IS NOT NULL)`, t-unusedClientLifetime, t)
 }
 
 type clientInfo struct {
@@ -114,7 +124,7 @@ type clientInfo struct {
 }
 
 func (a *App) registerAssistant(w http.ResponseWriter, r *http.Request) {
-	if !a.limit("registration:"+a.access.client(r).String(), 24, 3600) {
+	if !a.limit("registration:"+a.access.rateKey(r), 24, 3600) {
 		oauthError(w, 429, "slow_down")
 		return
 	}
@@ -148,13 +158,38 @@ func (a *App) registerAssistant(w http.ResponseWriter, r *http.Request) {
 		res["client_secret"] = k
 		res["client_secret_expires_at"] = 0
 	}
-	_, err := a.db.Exec("INSERT INTO assistant_clients VALUES(?,?,?,?,?,?)", id, c.Name, pack(c.Redirects), c.Method, secret, now())
+	created, err := a.saveAssistantClient(id, c, secret)
 	if internal(w, err) {
+		return
+	}
+	if !created {
+		oauthError(w, 429, "slow_down")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
 	respond(w, res)
+}
+
+func (a *App) saveAssistantClient(id string, c clientInfo, secret string) (bool, error) {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if ok, err := takeLimit(tx, "registration-site", clientRegistrationsPerHour, 3600); err != nil || !ok {
+		return false, err
+	}
+	res, err := tx.Exec(`INSERT INTO assistant_clients(id,name,redirects,method,secret,created)
+		SELECT ?,?,?,?,?,unixepoch() WHERE (SELECT count(*) FROM assistant_clients)<?`,
+		id, c.Name, pack(c.Redirects), c.Method, secret, maxAssistantClients)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 type authRequest struct {
@@ -208,10 +243,17 @@ func (a *App) reviewConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	c.MayWrite = len(scopes) == 0 || slices.Contains(scopes, writeScope)
 	key := token()
-	_, err = a.db.Exec("INSERT INTO challenges(id,kind,uid,body,expires) VALUES(?,'assistant',?,?,?)", digest(key), uid, pack(c), now()+600)
-	if !internal(w, err) {
-		respond(w, map[string]any{"request": key, "name": name, "redirect": c.Redirect, "mayWrite": c.MayWrite, "writes": c.Writes})
+	// Cleanup may have retired an unused registration since validation.
+	res, err := a.db.Exec(`INSERT INTO challenges(id,kind,uid,body,expires)
+		SELECT ?,'assistant',?,?,? FROM assistant_clients WHERE id=?`, digest(key), uid, pack(c), now()+600, c.Client)
+	if internal(w, err) {
+		return
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		fail(w, 400, "客户端已失效，请从助手重新发起授权")
+		return
+	}
+	respond(w, map[string]any{"request": key, "name": name, "redirect": c.Redirect, "mayWrite": c.MayWrite, "writes": c.Writes})
 }
 func (a *App) consent(w http.ResponseWriter, r *http.Request) {
 	uid := a.require(w, r)
@@ -274,7 +316,7 @@ func (a *App) consent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) exchangeToken(w http.ResponseWriter, r *http.Request) {
-	if !a.limit("oauth:"+a.access.client(r).String(), 90, 60) {
+	if !a.limit("oauth:"+a.access.rateKey(r), 90, 60) {
 		oauthError(w, 429, "slow_down")
 		return
 	}

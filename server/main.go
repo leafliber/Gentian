@@ -6,7 +6,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"embed"
 	"encoding/base64"
@@ -276,13 +275,11 @@ func (a *App) handler() http.Handler {
 			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+a.admin)) != 1 {
-				if !a.limit("admin-failure:"+a.access.client(r).String(), 20, 300) {
-					w.Header().Set("Retry-After", "300")
-					fail(w, 429, "尝试过于频繁，请稍后重试")
-					return
-				}
-				fail(w, 401, "需要有效的管理令牌")
+			retry, err := a.verifyAdminToken(r)
+			if retry > 0 {
+				w.Header().Set("Retry-After", fmt.Sprint(retry))
+			}
+			if authFailed(w, err) {
 				return
 			}
 		}
