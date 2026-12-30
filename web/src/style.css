@@ -545,7 +545,7 @@ aside {
   position: absolute;
   bottom: 18px;
   left: 5.5%;
-  max-width: calc(94.5% - 166px);
+  max-width: calc(94.5% - 120px);
 }
 .dots button {
   height: 36px;
@@ -589,11 +589,11 @@ aside {
   }
 }
 .hero.frozen .hero-progress,
-.hero:has(.hero-copy button:focus-visible) .hero-progress {
+.hero:has(button:focus-visible) .hero-progress {
   animation-play-state: paused;
 }
 @media (hover: hover) {
-  .hero:has(.hero-copy button:hover) .hero-progress {
+  .hero:hover .hero-progress {
     animation-play-state: paused;
   }
 }

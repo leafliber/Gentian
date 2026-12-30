@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Pause, Play } from '@lucide/vue'
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { period, versionDisplay } from './api'
 import { cover, subscribedGames as games, latestVersion, logo, modal } from './store'
 
@@ -21,9 +21,9 @@ const adjacent = (step: number) =>
   games.value[(index.value + step + games.value.length) % games.value.length]
 
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
-const paused = ref(motion.matches)
+const reducedMotion = ref(motion.matches)
 const hidden = ref(document.hidden)
-const updateMotion = () => (paused.value = motion.matches)
+const updateMotion = () => (reducedMotion.value = motion.matches)
 const updateVisibility = () => (hidden.value = document.hidden)
 onMounted(() => {
   motion.addEventListener('change', updateMotion)
@@ -47,12 +47,12 @@ function select(id: string) {
     class="hero"
     aria-label="游戏版本"
     aria-roledescription="轮播图"
-    :class="{ frozen: paused || hidden || modal }"
+    :class="{ frozen: reducedMotion || hidden || modal }"
   >
     <Transition name="hero-fade">
       <img class="hero-art" :key="current.id" :src="cover(current.id)" alt="" />
     </Transition>
-    <div class="hero-copy" :aria-live="paused ? 'polite' : 'off'">
+    <div class="hero-copy" :aria-live="reducedMotion ? 'polite' : 'off'">
       <div>
         <img :src="logo(current.id)" alt="" />{{ current.name
         }}<span v-if="headline.badge">{{ headline.badge }}</span>
@@ -85,9 +85,6 @@ function select(id: string) {
         </button>
       </div>
       <div class="slides">
-        <button :aria-label="paused ? '播放轮播' : '暂停轮播'" @click="paused = !paused">
-          <Play v-if="paused" /><Pause v-else />
-        </button>
         <button aria-label="上一个版本" @click="select(adjacent(-1).id)"><ChevronLeft /></button>
         <button aria-label="下一个版本" @click="select(adjacent(1).id)"><ChevronRight /></button>
       </div>
