@@ -633,3 +633,28 @@
     gap: 3px;
   }
 }
+
+/* A completion control carries its consequence even in the compact timeline. */
+.time-row:has(.time-alert .finish) .time-summary {
+  padding-right: 100px;
+}
+.time-alert:has(.finish) {
+  left: calc(var(--side) - 98px);
+  width: 95px;
+  height: auto;
+}
+@media (max-width: 755px) {
+  .time-alert:has(.finish) {
+    left: auto;
+    right: 0;
+    width: 94px;
+  }
+}
+@media (max-width: 600px) {
+  .time-row:has(.time-alert .finish) .time-summary {
+    padding-right: 84px;
+  }
+  .time-alert:has(.finish) {
+    width: 82px;
+  }
+}

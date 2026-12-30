@@ -138,8 +138,8 @@ func TestTaskDispatchRechecksAndDeduplicates(t *testing.T) {
 	cfg := sampleSMTP()
 	a.smtp.Store(&cfg)
 	var bodies []string
-	a.mail = func(ctx context.Context, c smtpConfig, to, subject, body string) error {
-		bodies = append(bodies, body)
+	a.mail = func(ctx context.Context, c smtpConfig, to string, msg mailMessage) error {
+		bodies = append(bodies, msg.Text)
 		return nil
 	}
 	all, err := targets(a.db)

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<meta name="x-apple-disable-message-reformatting">
+<title>{{.Subject}}</title>
+<style>
+  body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
+  table,td{mso-table-lspace:0;mso-table-rspace:0}
+  a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}
+  @media only screen and (max-width:520px){
+    .canvas{padding:16px 10px!important}
+    .gutters{padding-left:20px!important;padding-right:20px!important}
+    .heading{font-size:23px!important;line-height:32px!important}
+    .value{font-size:21px!important;line-height:30px!important}
+    .otp{font-size:33px!important;letter-spacing:5px!important}
+    .button{width:100%!important}
+    .brand{font-size:20px!important}
+    .box{padding:16px!important}
+    .detail{display:block!important;text-align:left!important;padding:3px 0 0!important;width:auto!important}
+    .row-title{display:block!important;width:auto!important}
+  }
+  @media (prefers-color-scheme:dark){
+    .paper{background-color:#1d2232!important;border-color:#32394e!important}
+    body,.canvas{background-color:#111522!important}
+    .heading,.brand,.ink{color:#f3f5ff!important}
+    .muted{color:#b7c0d8!important}
+    .line,.row{border-color:#373f56!important}
+    .row{background-color:#22293c!important}
+    .accent,.link{color:#bbc2ff!important}
+    .tinted{background-color:#2d3354!important}
+    .urgent .tinted{background-color:#402e28!important}
+    .urgent .accent{color:#ffbe88!important}
+    .success .tinted{background-color:#173832!important}
+    .success .accent{color:#78e3c2!important}
+  }
+</style>
+</head>
+<body class="{{.Tone}}" style="margin:0;padding:0;background-color:#f1f3fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;color:#181e37;">
+{{- $ink := "#464dcc" -}}{{- $fill := "#eff1ff" -}}
+{{- if eq .Tone "urgent" -}}{{- $ink = "#a24110" -}}{{- $fill = "#fff2e6" -}}{{- end -}}
+{{- if eq .Tone "success" -}}{{- $ink = "#066953" -}}{{- $fill = "#e1f7ef" -}}{{- end -}}
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">{{.Preview}}</div>
+<div aria-hidden="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{if or .OTP .Codes}}&zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847;{{end}}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr><td class="canvas" align="center" style="background-color:#f1f3fa;padding:36px 16px;">
+{{outlookStart}}
+<table class="paper" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:576px;background-color:#ffffff;border:1px solid #e1e5f0;border-radius:20px;border-spacing:0;table-layout:fixed;text-align:left;">
+<tr><td class="gutters" style="padding:25px 34px 0;">
+  <table class="line" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-bottom:1px solid #e5e8f2;">
+    <tr>
+      <td width="40" style="padding-bottom:21px;"><img alt="" src="cid:gentian-mark@assets.gentian" width="32" height="32" style="display:block;border:0;"></td>
+      <td class="brand" style="padding-bottom:21px;font-size:22px;font-weight:750;letter-spacing:-.8px;color:#171e37;">Gentian</td>
+      <td align="right" style="padding-bottom:21px;"><span class="tinted accent" style="display:inline-block;font-size:12px;line-height:20px;font-weight:600;color:{{$ink}};background-color:{{$fill}};border-radius:20px;padding:4px 12px;">{{.Badge}}</span></td>
+    </tr>
+  </table>
+</td></tr>
+<tr><td class="gutters" style="padding:27px 34px 32px;overflow-wrap:anywhere;word-break:break-word;">
+  {{if .Context}}<p class="muted" style="margin:0 0 7px;font-size:14px;line-height:22px;color:#596380;font-weight:500;">{{.Context}}</p>{{end}}
+  <h1 class="heading" style="margin:0;font-size:26px;line-height:36px;font-weight:700;letter-spacing:-.35px;color:#171e37;">{{.Heading}}</h1>
+  {{if .Intro}}<p class="muted" style="margin:10px 0 0;color:#4e5975;font-size:15px;line-height:25px;">{{.Intro}}</p>{{end}}
+  {{if .OTP}}
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+    <tr><td style="padding-top:22px;">
+      <div class="tinted box" style="text-align:center;border-radius:14px;padding:21px 12px;background-color:{{$fill}};">
+        <div dir="ltr" class="otp accent" style="font:700 40px/49px Menlo,Consolas,monospace;letter-spacing:8px;color:{{$ink}};user-select:all;">{{.OTP}}</div>
+        <div class="muted" style="font-size:13px;line-height:21px;color:#545d80;margin-top:6px;">5 分钟内有效，仅限本次操作</div>
+      </div>
+    </td></tr>
+  </table>
+  {{end}}
+  {{if .Highlight.Value}}
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+    <tr><td style="padding-top:21px;">
+      <table class="tinted" role="presentation" cellspacing="0" cellpadding="0" width="100%" border="0" style="background-color:{{$fill}};border-radius:14px;">
+        <tr><td class="box" style="padding:18px 22px;">
+          <div class="accent" style="font-size:13px;line-height:21px;font-weight:600;color:{{$ink}};">{{.Highlight.Label}}</div>
+          <div class="value ink" style="font-size:25px;line-height:34px;letter-spacing:-.35px;font-weight:700;color:#181e37;margin-top:3px;font-variant-numeric:tabular-nums;">{{.Highlight.Value}}</div>
+          {{if .Highlight.Detail}}<div class="muted" style="font-size:14px;line-height:22px;color:#515c7b;margin-top:6px;">{{.Highlight.Detail}}</div>{{end}}
+          {{if .Previous}}<div class="muted" style="font-size:14px;line-height:22px;color:#626b82;margin-top:9px;">原安排　{{range $i,$date := .Previous}}{{if $i}} 至 {{end}}<s style="display:inline-block;">{{$date}}</s>{{end}}</div>{{end}}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+  {{end}}
+  {{if .Rows}}
+  <table class="line" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:18px;border-bottom:1px solid #e5e8f2;table-layout:fixed;">
+    {{range .Rows}}
+    <tr><td class="line" style="border-top:1px solid #e5e8f2;padding:14px 0;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+        <tr>
+          <td class="row-title" style="overflow-wrap:anywhere;word-break:break-word;">
+            <div class="muted" style="color:#626b82;font-size:13px;line-height:21px;">{{.Label}}</div>
+            <div class="ink" style="font-size:16px;line-height:24px;font-weight:600;color:#181e37;">{{.Value}}</div>
+          </td>
+          {{if .Detail}}<td class="detail muted" align="right" width="146" style="font-size:13px;line-height:22px;color:#515c7b;padding-left:10px;">{{.Detail}}</td>{{end}}
+        </tr>
+      </table>
+    </td></tr>
+    {{end}}
+  </table>
+  {{end}}
+  {{if .Codes}}
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:10px;table-layout:fixed;">
+    {{range .Codes}}
+    <tr><td style="padding-top:10px;">
+      <div class="row" style="border:1px dashed #c8cfea;border-radius:12px;background-color:#f8f9fd;padding:12px 18px;">
+        <div class="ink" dir="ltr" style="font:700 19px/27px Menlo,Consolas,monospace;letter-spacing:.8px;color:#1c2545;word-break:break-all;user-select:all;">{{.Value}}</div>
+        {{if .Reward}}<div class="muted" style="color:#58617b;font-size:13px;line-height:20px;margin-top:3px;">{{.Reward}}</div>{{end}}
+      </div>
+    </td></tr>
+    {{end}}
+  </table>
+  {{end}}
+  {{if .Note}}<p class="muted" style="margin:18px 0 0;font-size:14px;line-height:23px;color:#626b82;">{{.Note}}</p>{{end}}
+  {{if .Action}}
+  <table class="button" role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px;">
+    <tr><td align="center" bgcolor="#5058d5" style="border-radius:10px;mso-padding-alt:13px 23px;"><a {{if .Link}}href="{{.Link}}"{{end}} style="display:block;text-decoration:none;font-size:15px;font-weight:600;color:#ffffff;line-height:22px;padding:13px 23px;">{{.Action}}　&#8594;</a></td></tr>
+  </table>
+  {{end}}
+</td></tr>
+</table>
+{{outlookEnd}}
+<div class="muted" style="max-width:520px;text-align:center;margin:18px auto 0;color:#636d88;font-size:12px;line-height:22px;overflow-wrap:anywhere;">
+  {{if .Action}}你已开启 Gentian 邮件提醒。<a class="link" {{if .Manage}}href="{{.Manage}}"{{end}} style="text-decoration:underline;color:#454dc6;">管理订阅或关闭提醒</a><br>{{end}}
+  Gentian &nbsp;·&nbsp; {{.Site}}
+</div>
+</td></tr>
+</table>
+</body>
+</html>

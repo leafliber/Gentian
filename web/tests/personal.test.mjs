@@ -10,6 +10,7 @@ import {
   pendingCodes,
   phase,
   actionable,
+  homeDeadlines,
   closing,
   byDeadline,
   todayFocus,
@@ -101,7 +102,6 @@ test('tasks require an active confirmed playable event and sort by real deadline
     { kind: 'version' },
     { kind: 'live' },
     { kind: 'code' },
-    { start: '' },
     { start: '2026-12-29T18:00:00' },
     { end: '2026-12-29T12:00:00' },
   ]) {
@@ -112,6 +112,53 @@ test('tasks require an active confirmed playable event and sort by real deadline
   assert.deepEqual(
     [row('b', { end: '2026-12-29' }), row('c', { end: '' }), e].sort(byDeadline).map((e) => e.id),
     ['a', 'b', 'c'],
+  )
+})
+
+test('a signed-in user can finish a confirmed deadline-only item without a fabricated start', () => {
+  const e = row('sr-deadline', { game: 'sr', start: '', title: '专题展示页现已上线' })
+  assert.equal(actionable(e, [e], now), true)
+  const roco = { ...e, game: 'roco' }
+  const future = row('update', { kind: 'version', game: 'roco', start: '2026-12-29T15:00:00' })
+  assert.equal(actionable(roco, [future, roco], now), false)
+  assert.equal(actionable({ ...e, end: '' }, [], now), false)
+})
+test('home countdown uses only personal unfinished precise deadlines in the next seven local dates', () => {
+  const p = prefs()
+  p.games.ys.types.push('banner')
+  const all = [
+    row('b', { kind: 'banner', end: '2027-01-04T22:00:00' }),
+    row('a', { start: '' }),
+    row('guest', { game: 'sr' }),
+    row('done', { aliases: ['old'] }),
+    row('uncertain', { tentative: true }),
+    row('cancelled', { cancelled: true }),
+    row('expired', { end: '2026-12-29T12:00:00' }),
+    row('live', { kind: 'live' }),
+    row('date', { end: '2026-12-29' }),
+    row('later', { end: '2027-01-05T00:00:00' }),
+    row('future', { start: '2026-12-29T14:00:00' }),
+  ]
+  p.completed = { old: true }
+  const select = (at) =>
+    homeDeadlines(
+      all.filter((e) => follows(e, p) && !hasCompletion(e, p)),
+      all,
+      at,
+    )
+  assert.deepEqual(
+    select(now).map((n) => n.item.id),
+    ['a', 'b'],
+  )
+  setCompletion(all[1], p, true)
+  assert.deepEqual(
+    select(now).map((n) => n.item.id),
+    ['b'],
+  )
+  setCompletion(all[1], p, false)
+  assert.equal(
+    select(Date.parse(all[1].end)).some((n) => n.item.id === 'a'),
+    false,
   )
 })
 

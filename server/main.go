@@ -47,7 +47,7 @@ type App struct {
 	wa                  *webauthn.WebAuthn
 	client, media       *http.Client
 	smtp                atomic.Pointer[smtpConfig]
-	mail                func(context.Context, smtpConfig, string, string, string) error
+	mail                func(context.Context, smtpConfig, string, mailMessage) error
 	vapidPriv, vapidPub string
 	wake, parse         chan struct{}
 	syncGame            chan string
@@ -214,6 +214,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/admin/config", a.saveConfig)
 	mux.HandleFunc("POST /api/v1/admin/test", a.testAI)
 	mux.HandleFunc("GET /api/v1/admin/smtp", a.getSMTP)
+	mux.HandleFunc("GET /api/v1/admin/smtp/preview", a.previewMail)
 	mux.HandleFunc("PUT /api/v1/admin/smtp", a.saveSMTP)
 	mux.HandleFunc("POST /api/v1/admin/smtp/test", a.testSMTP)
 	mux.HandleFunc("POST /api/v1/admin/sync", func(w http.ResponseWriter, r *http.Request) { notify(a.wake); respond(w, true) })

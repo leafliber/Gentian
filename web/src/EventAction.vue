@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Bell, BellPlus, Circle, CircleCheck, Gift } from '@lucide/vue'
+import { BellOff, BellPlus, Check, Gift, Undo2 } from '@lucide/vue'
 import type { Item } from './api'
 import { actionable } from './personal'
 import { busy, completed, completing, reminders, items, match, me, toggleCompleted } from './store'
@@ -22,8 +22,8 @@ const label = computed(() =>
       : '查看兑换码'
     : finish.value
       ? done.value
-        ? '撤销完成'
-        : '标记完成'
+        ? '撤销完成，恢复原提醒设置'
+        : '标记完成，此项不再提醒'
       : followed.value
         ? '取消提醒'
         : '提醒我',
@@ -33,7 +33,7 @@ const label = computed(() =>
   <button
     v-if="finish || (!expired && !item.cancelled && !item.tentative)"
     class="event-action"
-    :class="{ compact, finished: done, chosen: followed && !finish }"
+    :class="{ compact: compact && !finish, finish, finished: done, chosen: followed && !finish }"
     :title="label"
     :aria-label="label + ' ' + item.title"
     :aria-pressed="item.kind === 'code' ? undefined : finish ? done : followed"
@@ -43,22 +43,14 @@ const label = computed(() =>
   >
     <span class="spinner" v-if="saving" />
     <Gift v-else-if="item.kind === 'code'" />
-    <CircleCheck v-else-if="done" /><Circle v-else-if="finish" /> <Bell v-else-if="followed" /><BellPlus
+    <Undo2 v-else-if="done" /><Check v-else-if="finish" /> <BellOff v-else-if="followed" /><BellPlus
       v-else
     />
-    <span v-if="!compact">{{
-      item.kind === 'code'
-        ? done
-          ? '已兑换'
-          : '查看口令'
-        : done
-          ? '已完成'
-          : finish
-            ? '完成'
-            : followed
-              ? '已设提醒'
-              : '提醒我'
-    }}</span>
+    <span v-if="finish" class="action-copy">
+      <strong>{{ done ? '已完成' : '标记完成' }}</strong>
+      <small>{{ done ? '点击撤销' : '不再提醒' }}</small>
+    </span>
+    <span v-else-if="!compact">{{ label }}</span>
   </button>
 </template>
 <style scoped>
@@ -87,6 +79,27 @@ const label = computed(() =>
   background: var(--tint);
   border-color: transparent;
 }
+.event-action.finish {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  height: 46px;
+}
+.event-action.finish:hover:not(:disabled) {
+  border-color: currentColor;
+}
+.action-copy {
+  display: grid;
+  text-align: left;
+  line-height: 1.35;
+  gap: 1px;
+}
+.action-copy small {
+  margin: 0;
+  font-size: 11px;
+  color: inherit;
+  font-weight: 450;
+}
 .event-action.finished {
   color: var(--good);
   background: var(--good-soft);
@@ -98,6 +111,10 @@ const label = computed(() =>
   border-radius: 50%;
   min-width: 0;
   padding: 0;
+}
+.event-action.finish:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 @media (max-width: 600px) {
   .event-action {

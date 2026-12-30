@@ -145,7 +145,9 @@ func sendChanges(w http.ResponseWriter, rows *sql.Rows, prefs *Prefs) {
 			break
 		}
 	}
-	if !internal(w, rows.Err()) {
+	// A full page breaks early. Return SQLite's single connection to the
+	// pool before writing a response to a potentially slow client.
+	if !internal(w, rows.Close()) && !internal(w, rows.Err()) {
 		respond(w, list)
 	}
 }
@@ -165,7 +167,7 @@ func (a *App) markChanges(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请选择要更新的变动")
 		return
 	}
-	_, err := a.db.Exec("UPDATE subscription_changes SET seen=? WHERE uid=? AND id IN (SELECT value FROM json_each(?))", *req.Seen, uid, pack(req.IDs))
+	_, err := a.db.Exec("UPDATE subscription_changes SET seen=? WHERE uid=? AND seen<>? AND id IN (SELECT value FROM json_each(?))", *req.Seen, uid, *req.Seen, pack(req.IDs))
 	if !internal(w, err) {
 		respond(w, true)
 	}

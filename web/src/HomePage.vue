@@ -20,11 +20,13 @@ import {
   cluster,
   dayHeading,
   focusLabel,
+  homeDeadlines,
   todayFocus,
   type Change,
   type pendingCodes,
 } from './personal'
 import {
+  availableGames,
   busy,
   completed,
   cover,
@@ -46,6 +48,7 @@ import { useRedemption } from './redemption'
 import HeroCarousel from './HeroCarousel.vue'
 import TaskList from './TaskList.vue'
 import EventAction from './EventAction.vue'
+import DeadlineCards from './DeadlineCards.vue'
 
 const props = defineProps<{ now: number; pending: ReturnType<typeof pendingCodes> }>()
 const emit = defineEmits<{ detail: [id: string]; choose: [id: string]; remind: [item: Item] }>()
@@ -54,6 +57,9 @@ const { copy, mark, copied } = useRedemption()
 const ticket = computed(() => props.pending[0])
 const mine = computed(() => items.value.filter((e) => !me.value?.id || match(e)))
 const available = computed(() => mine.value.filter((e) => !completed(e)))
+const deadlines = computed(() =>
+  me.value?.id ? homeDeadlines(available.value, items.value, props.now) : [],
+)
 const focus = computed(() => todayFocus(available.value, props.now))
 const day = computed(() =>
   new Date(props.now).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }),
@@ -221,13 +227,7 @@ function markRead(ids: number[], seen = true) {
                   ></span
                 >
               </button>
-              <EventAction
-                :item="entry"
-                :now="now"
-                :expired="false"
-                compact
-                @remind="emit('remind', $event)"
-              />
+              <EventAction :item="entry" :now="now" :expired="false" @remind="emit('remind', $event)" />
             </div>
           </div>
           <button class="daylink" @click="openDeadlines(group.entries)">
@@ -307,6 +307,13 @@ function markRead(ids: number[], seen = true) {
         </template>
       </aside>
     </section>
+    <DeadlineCards
+      v-if="deadlines.length"
+      class="home-deadlines"
+      :deadlines="deadlines"
+      @detail="emit('detail', $event)"
+      @all="openDeadlines"
+    />
     <TaskList mode="home" />
     <p v-if="issue" role="status">
       日程变动暂时无法加载。<button class="link" @click="refreshChanges">重试</button>
@@ -376,7 +383,7 @@ function markRead(ids: number[], seen = true) {
         </button>
       </div>
     </section>
-    <div class="bottom-guide">
+    <div v-if="availableGames.length" class="bottom-guide">
       <span>{{ me?.id ? '还玩其他游戏？' : '想只看自己玩的游戏？' }}</span><a
         :href="newSubscription"
         @click.prevent="go(newSubscription)"

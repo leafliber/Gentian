@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -51,12 +52,18 @@ func (a *App) taskCalendar(uid string, p Prefs, at time.Time) (string, error) {
 }
 func (a *App) taskBatches(b cycleBook, t target, at time.Time) map[string][]occurrence {
 	groups := map[string][]occurrence{}
-	list, err := b.occurrences(a.db, t.uid, t.prefs, at, at.Add(time.Second))
+	// Most ticks have no due reminders. Generate the time window first,
+	// reading progress only for accounts with a delivery candidate.
+	due := b.instances(t.prefs, at, at.Add(time.Second))
+	due = slices.DeleteFunc(due, func(v occurrence) bool {
+		return v.Remind == 0 || v.Remind > at.Unix() || v.Remind <= at.Unix()-600
+	})
+	list, err := withProgress(a.db, t.uid, due)
 	if err != nil {
 		return nil
 	}
 	for _, v := range list {
-		if v.Done || v.Remind == 0 || v.Remind > at.Unix() || v.Remind <= at.Unix()-600 {
+		if v.Done {
 			continue
 		}
 		slot := fmt.Sprintf("tasks/%s/%s/%d", t.uid, t.id, v.Remind)
@@ -110,7 +117,10 @@ func (a *App) dispatchTasks(ctx context.Context, all []target, at time.Time) {
 			if len(labels) > 6 {
 				body += " 等"
 			}
-			a.deliver(ctx, t, Event{Kind: "task"}, key, "周期任务提醒", title, body)
+			a.deliver(ctx, t, key, notification{
+				path: "/subscriptions/tasks", title: title, body: body,
+				email: func() mailContent { return tasksMail(group, p.Routine) },
+			})
 		}
 	}
 }

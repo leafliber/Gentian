@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import {
   Check,
   CircleCheck,
+  Eye,
   KeyRound,
   MailCheck,
   Mail,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
 } from '@lucide/vue'
 import SelectMenu from '../SelectMenu.vue'
+import MailPreview from './MailPreview.vue'
 import { adminRequest, busy, run, status, useResource } from './manage'
 
 interface MailConfig {
@@ -25,6 +27,7 @@ interface MailConfig {
   revision: number
 }
 const { data, failure, load, replace } = useResource<MailConfig>(() => 'smtp')
+const preview = ref(false)
 const form = ref<HTMLFormElement>()
 const draft = ref<MailConfig>()
 const password = ref('')
@@ -117,11 +120,18 @@ async function test() {
 </script>
 
 <template>
-  <div v-if="failure" class="admin-warning" role="alert">
+  <div class="segments mail-tabs" role="group" aria-label="邮件服务">
+    <button :aria-pressed="!preview" @click="preview = false"><Server />服务配置</button>
+    <button :aria-pressed="preview" @click="preview = true"><Eye />邮件预览</button>
+  </div>
+  <KeepAlive>
+    <MailPreview v-if="preview" />
+  </KeepAlive>
+  <div v-if="!preview && failure" class="admin-warning" role="alert">
     {{ failure }} <button class="link" @click="load()">重试</button>
   </div>
-  <p v-if="!data && !failure" role="status">正在读取邮件配置…</p>
-  <template v-if="data && draft">
+  <p v-if="!preview && !data && !failure" role="status">正在读取邮件配置…</p>
+  <div v-if="data && draft" v-show="!preview">
     <div v-if="stale" class="admin-warning" role="alert">
       邮件配置已在其他页面更改。<button class="link" @click="reset"><RotateCcw />重新加载</button>
     </div>
@@ -134,7 +144,7 @@ async function test() {
             }}<input v-model="draft.enabled" type="checkbox" class="switch" :disabled="busy"
           /></label>
         </div>
-        <p class="hint">用于发送邮箱验证码、日程提醒和公告变更通知。保存后立即生效。</p>
+        <p class="hint">用于发送验证码、日程、任务和兑换码提醒。保存后立即生效。</p>
         <fieldset :disabled="busy">
           <div class="mail-row">
             <label
@@ -266,10 +276,17 @@ async function test() {
         </section>
       </aside>
     </div>
-  </template>
+  </div>
 </template>
 
 <style scoped>
+.mail-tabs {
+  width: fit-content;
+  margin-bottom: var(--g);
+}
+.mail-tabs svg {
+  width: 16px;
+}
 .mail-layout,
 aside,
 .mail-row,

@@ -1,3 +1,6 @@
+.home-deadlines {
+  margin-top: 22px;
+}
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max(355px, 33.5%);

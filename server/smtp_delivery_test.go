@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"math/big"
+	"mime"
 	"net"
+	"net/mail"
 	"net/textproto"
 	"strings"
 	"testing"
@@ -40,6 +42,7 @@ func TestSMTPExchange(t *testing.T) {
 			c := sampleSMTP()
 			c.Host = "example.com"
 			c.Security = mode
+			msg := rendered(t, testMail(mailOrigin, c.implicitTLS(), time.Now()), "")
 			client, server := net.Pipe()
 			defer client.Close()
 			client.SetDeadline(time.Now().Add(5 * time.Second))
@@ -47,9 +50,9 @@ func TestSMTPExchange(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				defer server.Close()
-				done <- receiveTestSMTP(server, cfg, c)
+				done <- receiveTestSMTP(server, cfg, c, msg)
 			}()
-			err := smtpExchange(client, &tls.Config{ServerName: c.Host, RootCAs: roots}, c, "test@example.org", "邮件测试", "测试正文")
+			err := smtpExchange(client, &tls.Config{ServerName: c.Host, RootCAs: roots}, c, "test@example.org", msg)
 			client.Close()
 			if got := <-done; got != nil || err != nil {
 				t.Fatalf("SMTP client: %v, server: %v", err, got)
@@ -58,7 +61,7 @@ func TestSMTPExchange(t *testing.T) {
 	}
 }
 
-func receiveTestSMTP(conn net.Conn, cfg *tls.Config, c smtpConfig) error {
+func receiveTestSMTP(conn net.Conn, cfg *tls.Config, c smtpConfig, want mailMessage) error {
 	if c.implicitTLS() {
 		conn = tls.Server(conn, cfg)
 	}
@@ -113,8 +116,19 @@ func receiveTestSMTP(conn net.Conn, cfg *tls.Config, c smtpConfig) error {
 		return err
 	}
 	msg := strings.Join(lines, "\n")
-	if !strings.Contains(msg, "Subject: =?UTF-8?B?") || !strings.Contains(msg, base64.StdEncoding.EncodeToString([]byte("测试正文"))) || strings.Contains(msg, c.Password) {
+	env, err := mail.ReadMessage(strings.NewReader(msg))
+	if err != nil {
+		return err
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(env.Header.Get("Subject"))
+	if err != nil || subject != want.Subject || strings.Contains(msg+want.Text+want.HTML, c.Password) {
 		return errors.New("unexpected MIME message")
+	}
+	for _, body := range []string{want.Text, want.HTML} {
+		payload := base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(body, "\n", "\r\n")))
+		if !strings.Contains(strings.Join(lines, ""), payload) {
+			return errors.New("SMTP body did not survive transmission")
+		}
 	}
 	if err := step("250 queued", "QUIT"); err != nil {
 		return err

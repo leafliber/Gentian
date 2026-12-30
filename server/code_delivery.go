@@ -132,8 +132,14 @@ func (a *App) pendingCodes(at int64) ([]codeJob, error) {
 	}
 	return jobs, rows.Err()
 }
+
+const pruneCodeJobsSQL = `DELETE FROM code_jobs WHERE ready<? OR EXISTS (
+ SELECT 1 FROM deliveries d WHERE d.id=code_jobs.id AND d.done=1)`
+
 func (a *App) dispatchCodes(ctx context.Context, all []target, at int64) {
-	a.db.Exec("DELETE FROM code_jobs WHERE ready<? OR id IN (SELECT id FROM deliveries WHERE done=1)", at-3600)
+	if _, err := a.db.Exec(pruneCodeJobsSQL, at-3600); err != nil {
+		return
+	}
 	a.db.Exec("DELETE FROM code_reads WHERE at<?", at-7*daySeconds)
 	if len(all) == 0 {
 		return
@@ -201,12 +207,12 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 	if e != nil {
 		return
 	}
-	var list []string
+	var list []giftCode
 	for _, c := range d.Codes {
 		if c.Revoked || marks[c.ID] || c.Released > at || !ending && !slices.Contains(j.ids, c.ID) {
 			continue
 		}
-		list = append(list, c.Value)
+		list = append(list, c)
 	}
 	if len(list) == 0 {
 		return
@@ -216,8 +222,8 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 	if ending {
 		body = fmt.Sprintf("还有 %d 条未标记，%s 截止（北京时间）。", len(list), strings.Replace(d.End[:16], "T", " ", 1))
 	}
-	if t.id == "email" {
-		body += "\n" + strings.Join(list, "\n")
-	}
-	a.deliver(ctx, t, Event{ID: d.ID}, j.key, title, title, body)
+	a.deliver(ctx, t, j.key, notification{
+		path: eventPath(d.ID), title: title, body: body,
+		email: func() mailContent { return codesMail(d, list, ending) },
+	})
 }

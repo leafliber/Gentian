@@ -245,7 +245,9 @@ func fetchEvents(q queryer, clause string, args ...any) ([]Event, error) {
 	return out, rows.Err()
 }
 func baseSchedules(q queryer) ([]Event, error) {
-	all, e := fetchEvents(q, `ORDER BY json_extract(body,'$.tentative'),updated DESC,id`)
+	// publicSchedules establishes its own deterministic priority including ID.
+	// Avoid extracting JSON and sorting the entire table twice.
+	all, e := fetchEvents(q, "")
 	if e != nil {
 		return nil, e
 	}

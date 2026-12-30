@@ -36,6 +36,7 @@ import {
   me,
   items,
   loadMe,
+  availableGames,
   go,
   tab,
   modal,
@@ -307,8 +308,8 @@ watch(modal, async (v) => {
 })
 watch([filter, type, game, query], () => (visible.value = 8))
 let timer: number
-// Only the redemption view needs a second hand. Fetches stay on the
-// minute interval and must not trigger homepage changes polling per tick.
+// Deadline cards manage their own clock. Only the redemption view needs
+// a page-wide second hand. Keep fetches on the minute interval.
 watch(
   () => page.value === '/codes',
   (show, _, cleanup) => {
@@ -376,7 +377,7 @@ function closeSearch() {
         <Bell />
       </button>
       <button
-        v-if="!isSetup && !access"
+        v-if="!isSetup && !access && (!me?.id || availableGames.length)"
         class="primary create"
         :disabled="busy"
         aria-label="添加订阅"

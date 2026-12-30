@@ -21,6 +21,7 @@ import { api, type Cycle, labels, errMessage, type Rule, type Kind, dateOnly } f
 import { codeSummary, hasCodeRule, hasCodes, emptyCodes } from './codes'
 import {
   allowPush,
+  availableGames,
   busy,
   cover,
   defaultRule,
@@ -45,6 +46,8 @@ import {
   loginPage,
   applyGameCodes,
   applyRules,
+  addGames,
+  newGameIds,
   hasCalendarItems,
   validSelection,
   setEventReminder,
@@ -84,8 +87,9 @@ const missing =
   (params.has('game') && !single)
 const preselect = reminder?.game || drop?.game || single?.id
 const picks = ref<string[]>(preselect ? [preselect] : [])
-const existing = computed(() => picks.value.filter((id) => me.value?.prefs.games[id]))
-const edit = !!single && existing.value.includes(single.id)
+const edit = !!single && !!me.value?.prefs.games[single.id]
+const adding = !edit && !drop && !codeGame && !reminder
+const skipped = ref<string[]>([])
 const override = computed(() => drop && me.value?.prefs.dropRules?.[drop.id])
 const eligible = computed(() => picks.value.filter(hasCodes))
 const rule = ref<Rule>(defaultRule())
@@ -124,7 +128,7 @@ function toggleTask(key: string) {
 let initialRule = ''
 function seedRule() {
   const id = picks.value[0]
-  const base = picks.value.length === 1 && me.value?.prefs.games[id]
+  const base = edit && me.value?.prefs.games[id]
   rule.value = base ? JSON.parse(JSON.stringify(base)) : defaultRule()
   if (drop || codeGame)
     rule.value = {
@@ -213,11 +217,6 @@ const heading = reminder
     : edit
       ? '编辑订阅'
       : '添加订阅'
-const warning = computed(() =>
-  !edit && !drop && !codeGame && !reminder && existing.value.length
-    ? '保存后会更新' + existing.value.map((id) => '「' + name(id) + '」').join('、') + '的原有规则。'
-    : '',
-)
 const pickLabel = computed(() => picks.value.map(shortName).join('、'))
 
 // History stores only the step. Draft choices and credentials never enter the URL.
@@ -288,6 +287,17 @@ watch(
     if (on) calendar.value = true
   },
 )
+// Login and a 409 both replace the loaded account. Reconcile the draft
+// before allowing another submit, including a preselected game URL.
+watch(me, (account) => {
+  if (!adding || !account?.id || saved.value) return
+  const fresh = newGameIds(picks.value, account.prefs)
+  if (fresh.length === picks.value.length) return
+  skipped.value = picks.value.filter((id) => !fresh.includes(id))
+  picks.value = fresh
+  start = step.value = 1
+  history.replaceState({ flow, step: 1 }, '')
+})
 function verified() {
   if (auth.value === 'login') {
     mail.value ||= !!me.value?.prefs.email
@@ -298,13 +308,10 @@ function verified() {
     if (step.value === 1 && JSON.stringify(rule.value) === initialRule) {
       seedRule()
       expandedTasks.value = taskCount(rule.value) > 0
-    } else if (picks.value.length === 1 && !drop && !codeGame) {
-      const existing = me.value?.prefs.games[picks.value[0]]?.tasks
-      if (existing) rule.value.tasks = { ...rule.value.tasks, ...existing }
     }
   }
   auth.value = undefined
-  verifiedMessage.value = '验证成功，已保留当前选择。'
+  verifiedMessage.value = skipped.value.length ? '' : '验证成功，已保留当前选择。'
 }
 function openLogin() {
   if (!picks.value.length) go(loginPage)
@@ -356,7 +363,8 @@ function submit(reset = false) {
     } else if (codeGame) applyGameCodes(p, codeGame, rule.value.codes!)
     else if (reminder) setEventReminder(p, reminder, true)
     else {
-      applyRules(p, picks.value, rule.value)
+      if (edit) applyRules(p, picks.value, rule.value)
+      else addGames(p, picks.value, rule.value)
       if (taskCount(rule.value)) p.routine = { ...p.routine, calendar: taskCalendar.value }
     }
     if (canSync.value && calendar.value) p.calendarAlarms = alarms.value
@@ -431,6 +439,11 @@ function next() {
       </button>
     </div>
   </section>
+  <section v-else-if="adding && !loading && !availableGames.length" class="panel empty">
+    <h1>已订阅全部 {{ games.length }} 款游戏</h1>
+    <p>可以在「我的订阅」中调整每款游戏的内容和提醒时间。</p>
+    <button class="primary" @click="go('/subscriptions')">管理已有订阅</button>
+  </section>
   <div v-else class="wizard">
     <header class="wizard-header">
       <div class="bar">
@@ -487,13 +500,18 @@ function next() {
               {{
                 wantsCalendar
                   ? '选中的游戏会合并到一个私人日历。'
-                  : '可以多选，也可以在订阅后单独调整每款游戏。'
+                  : availableGames.length < games.length
+                    ? '还可添加 ' + availableGames.length + ' 款游戏。已有订阅可在「我的订阅」中编辑。'
+                    : '可以多选，也可以在订阅后单独调整每款游戏。'
               }}{{ !me?.id ? '保存时再登录。' : '' }}
             </p>
           </div>
+          <p v-if="skipped.length" role="status" class="notice">
+            {{ skipped.map(name).join('、') }} 已订阅，已从本次选择中移除。原有设置保持不变。
+          </p>
           <div class="tiles">
             <button
-              v-for="g in games"
+              v-for="g in availableGames"
               :key="g.id"
               class="tile"
               :aria-pressed="picks.includes(g.id)"
@@ -503,7 +521,6 @@ function next() {
             >
               <img class="art" :src="cover(g.id)" alt="" />
               <span class="tick"><Check /></span>
-              <span class="subscribed" v-if="me?.prefs.games[g.id]">已订阅</span>
               <span class="tile-body">
                 <img :src="logo(g.id)" class="icon" alt="" />
                 <span
@@ -612,7 +629,9 @@ function next() {
                   v-model="taskCalendar"
                   @change="taskCalendar && (calendar = true)"
               /></label>
-              <small v-if="picks.length > 1">批量选择只会新增任务。已有任务及其单项提醒保留。</small>
+              <small v-if="picks.length > 1"
+                >每款游戏的专属任务和提醒时间可在「我的订阅」中单独调整。</small
+              >
             </template>
           </section>
           <section v-if="eligible.length && rule.codes" class="panel code-panel">
@@ -684,7 +703,6 @@ function next() {
           >
             日历当前仅显示开始日期。如需同步兑换截止，请在保存后更改日历显示方式。
           </p>
-          <p v-if="warning" class="notice caution">{{ warning }}</p>
           <p v-if="!me?.id" class="hint">登录后将保留这些选择，确认后才会保存。</p>
         </template>
       </div>

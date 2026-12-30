@@ -162,7 +162,7 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 	if internal(w, e) {
 		return
 	}
-	if a.mail(r.Context(), *smtp, email, "Gentian 邮箱验证码", "你的验证码是 "+code+"，5 分钟内有效。若非本人操作，请忽略此邮件。") != nil {
+	if a.sendMail(r.Context(), *smtp, email, "", verificationMail(code, uid != "")) != nil {
 		a.db.Exec("DELETE FROM challenges WHERE id=?", id)
 		fail(w, 502, "验证码发送失败，请稍后再试")
 		return

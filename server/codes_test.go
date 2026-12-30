@@ -167,7 +167,8 @@ func TestCodeNotificationsAndMarks(t *testing.T) {
 	}
 	mark(0)
 	sent := map[string][]string{}
-	a.mail = func(_ context.Context, _ smtpConfig, to, subject, body string) error {
+	a.mail = func(_ context.Context, _ smtpConfig, to string, msg mailMessage) error {
+		body := msg.Text
 		if !strings.Contains(body, "/?event="+d.ID) {
 			t.Fatal("missing deep link")
 		}

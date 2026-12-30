@@ -80,7 +80,7 @@ func (p Prefs) valid() bool {
 		if g.Codes != nil && (!supportsCodes(id) || !g.Codes.valid()) {
 			return false
 		}
-		if !validTasks(g.Tasks) || findGame(id).ID == "" || (len(g.Types) == 0 && len(g.Tasks) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains([]int{0, 15, 60}, g.Before) || !slices.Contains([]int{0, 60, 1440}, g.Last) {
+		if !validTasks(g.Tasks) || findGame(id).ID == "" || (len(g.Types) == 0 && len(g.Tasks) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains(startOffsets, g.Before) || !slices.Contains(endOffsets, g.Last) {
 			return false
 		}
 		for _, k := range g.Types {
@@ -110,7 +110,7 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		var revision, push int
 		var paused bool
 		e := a.db.QueryRow(`SELECT coalesce(email,''),prefs,rev,coalesce(calendar,''),
-		(SELECT count(*) FROM devices WHERE uid=? AND session=?),
+		EXISTS(SELECT 1 FROM devices WHERE uid=? AND session=?),
 		EXISTS(SELECT 1 FROM paused_notifications WHERE uid=accounts.id)
 		FROM accounts WHERE id=?`, id, signed(r, "session"), id).Scan(&email, &raw, &revision, &calendar, &push, &paused)
 		if internal(w, e) {
@@ -142,8 +142,13 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var key string
 			var created int64
-			rows.Scan(&key, &created)
+			if internal(w, rows.Scan(&key, &created)) {
+				return
+			}
 			keys = append(keys, map[string]any{"id": key, "created": created})
+		}
+		if internal(w, rows.Err()) {
+			return
 		}
 		res["keys"] = keys
 	}
@@ -413,7 +418,7 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	events, err := a.allEvents()
+	events, err := reviewedSchedules(a.db)
 	if internal(w, err) {
 		return
 	}
@@ -429,7 +434,7 @@ func (a *App) ics(w http.ResponseWriter, r *http.Request) {
 	for _, d := range drops {
 		prefs.redeemed[d.ID] = !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return !c.Revoked && !marks[c.ID] })
 	}
-	body := calendarBody(events, prefs, a.origin)
+	body := calendarBody(projectDrops(events, drops), prefs, a.origin)
 	if prefs.Routine.Calendar {
 		entries, err := a.taskCalendar(uid, prefs, time.Now())
 		if internal(w, err) {

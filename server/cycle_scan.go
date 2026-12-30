@@ -465,7 +465,7 @@ func (a *App) scanNext(ctx context.Context) (bool, error) {
 	_, err = a.db.Exec(`INSERT INTO cycle_scans(doc,hash,config,checked,retry,method,rules)
  SELECT id,hash,?,?,?,?,? FROM docs WHERE id=? AND hash=? AND coalesce((SELECT rev FROM config WHERE id=1),0)=?
  ON CONFLICT(doc) DO UPDATE SET hash=excluded.hash,config=excluded.config,checked=excluded.checked,retry=excluded.retry,method=excluded.method,
- rules=CASE WHEN excluded.retry>0 AND excluded.hash=cycle_scans.hash AND excluded.config=cycle_scans.config AND cycle_scans.rules!='[]' THEN cycle_scans.rules ELSE excluded.rules END`, scanKey, now(), retry, method, pack(rules), d.ID, hash, c.Revision)
+ rules=CASE WHEN excluded.retry>0 AND excluded.hash=cycle_scans.hash AND excluded.config=cycle_scans.config AND cycle_scans.rules NOT IN ('[]','null') THEN cycle_scans.rules ELSE excluded.rules END`, scanKey, now(), retry, method, pack(rules), d.ID, hash, c.Revision)
 	return true, err
 }
 func (a *App) cycleLoop(ctx context.Context) {

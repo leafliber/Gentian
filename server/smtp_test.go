@@ -66,11 +66,11 @@ func TestSMTPConfiguration(t *testing.T) {
 		t.Fatal("preserve password")
 	}
 	var sent []string
-	a.mail = func(_ context.Context, config smtpConfig, to, subject, body string) error {
+	a.mail = func(_ context.Context, config smtpConfig, to string, msg mailMessage) error {
 		if config.Password != " secret-value " || config.sender() != c.From || config.Revision != 2 {
 			t.Fatal("stale credentials")
 		}
-		sent = append(sent, subject)
+		sent = append(sent, msg.Subject)
 		return nil
 	}
 	request := func() int { return call(a, "POST", "auth/email/request", `{"email":"person@example.org"}`, "").Code }
@@ -79,8 +79,10 @@ func TestSMTPConfiguration(t *testing.T) {
 	}
 	storageExec(t, a.db, "INSERT INTO accounts(id,email,prefs) VALUES('x','person@example.org','{}')")
 	target := target{uid: "x", id: "email", data: "person@example.org"}
-	a.deliver(context.Background(), target, Event{}, "job", "日程变更", "title", "body")
-	if len(sent) != 2 || !strings.Contains(sent[1], "日程变更") {
+	ev := Event{ID: "sample", Game: "ys", Title: "风之歌与花之名", Start: "2027-01-06T10:00:00+08:00"}
+	notice := notification{path: eventPath(ev.ID), email: func() mailContent { return changeMail(Event{}, ev) }}
+	a.deliver(context.Background(), target, "job", notice)
+	if len(sent) != 2 || !strings.Contains(sent[1], "新增日程") || !strings.Contains(sent[1], ev.Title) {
 		t.Fatal("reminder did not use current SMTP")
 	}
 	c.Revision++
@@ -89,7 +91,7 @@ func TestSMTPConfiguration(t *testing.T) {
 		t.Fatal("disable did not take effect")
 	}
 	status(false)
-	a.deliver(context.Background(), target, Event{}, "paused", "日程变更", "title", "body")
+	a.deliver(context.Background(), target, "paused", notice)
 	if len(sent) != 2 || sqlCount(t, a, "deliveries WHERE id='paused'") != 0 {
 		t.Fatal("disabled mail consumed delivery attempts")
 	}
@@ -148,9 +150,9 @@ func TestSMTPDraftAndEnvironment(t *testing.T) {
 		}
 	}
 	sent := 0
-	a.mail = func(_ context.Context, c smtpConfig, to, subject, body string) error {
+	a.mail = func(_ context.Context, c smtpConfig, to string, msg mailMessage) error {
 		sent++
-		if to != draft.To || !strings.Contains(subject, "测试") || !strings.Contains(body, a.origin) || !c.Enabled {
+		if to != draft.To || !strings.Contains(msg.Subject, "测试") || !strings.Contains(msg.Text, a.origin) || !c.Enabled {
 			t.Fatal("incorrect test email")
 		}
 		if sent == 1 && c.Password != original.Password {

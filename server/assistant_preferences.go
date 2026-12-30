@@ -97,7 +97,7 @@ func (a *App) briefingSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := readBriefing(tx, uid, p)
-	if !internal(w, err) {
+	if !internal(w, err) && !internal(w, tx.Commit()) {
 		respond(w, result)
 	}
 }
@@ -146,12 +146,8 @@ func (a *App) previewSiteBriefing(w http.ResponseWriter, r *http.Request) {
 	if internal(w, err) {
 		return
 	}
-	s.book, err = readCycles(tx)
-	if internal(w, err) {
-		return
-	}
 	result, err := s.briefing(briefingInput{Personalized: true})
-	if !internal(w, err) {
+	if !internal(w, err) && !internal(w, tx.Rollback()) {
 		respond(w, result)
 	}
 }
@@ -220,5 +216,7 @@ func reviewBriefing(w http.ResponseWriter, tx *sql.Tx, uid, client string, expir
 		saveBriefing(w, tx, uid, briefingProfile{rev, proposal.After})
 		return
 	}
-	respond(w, toolResult{"client": client, "expires": expires, "briefing": proposal})
+	if !internal(w, tx.Commit()) {
+		respond(w, toolResult{"client": client, "expires": expires, "briefing": proposal})
+	}
 }

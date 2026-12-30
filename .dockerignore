@@ -17,6 +17,9 @@ web/**
 !server/
 server/**
 !server/*.go
+!server/emails/
+!server/emails/message.html
+!server/emails/mark.png
 !server/schema.sql
 !server/migrations/
 !server/migrations/*.sql

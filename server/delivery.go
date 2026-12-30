@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -34,6 +35,30 @@ type due struct {
 	label string
 }
 
+var startOffsets = []int{0, 15, 60}
+var endOffsets = []int{0, 60, 1440}
+
+func dueAt(boundary time.Time, minutes int, at time.Time) bool {
+	if minutes <= 0 || !at.Before(boundary) {
+		return false
+	}
+	elapsed := at.Sub(boundary.Add(-time.Duration(minutes) * time.Minute))
+	return elapsed >= 0 && elapsed < 10*time.Minute
+}
+
+// Rule validation and the dispatch prefilter must cover the same offsets.
+// Parse each edge once before considering subscribers.
+func mayRemind(ev Event, at time.Time) bool {
+	if ev.Cancelled || ev.Tentative || ev.Kind == "code" {
+		return false
+	}
+	check := func(raw string, offsets []int) bool {
+		t, err := time.Parse(time.RFC3339, raw)
+		return err == nil && slices.ContainsFunc(offsets, func(n int) bool { return dueAt(t, n, at) })
+	}
+	return check(ev.Start, startOffsets) || check(ev.End, endOffsets)
+}
+
 func reminders(ev Event, r Rule, at time.Time) []due {
 	if ev.Cancelled || ev.Tentative {
 		return nil
@@ -44,12 +69,7 @@ func reminders(ev Event, r Rule, at time.Time) []due {
 		minutes int
 		label   string
 	}{{ev.Start, r.Before, "开始"}, {ev.End, r.Last, "结束"}} {
-		t, err := time.Parse(time.RFC3339, item.date)
-		if err != nil || item.minutes <= 0 || !at.Before(t) {
-			continue
-		}
-		trigger := t.Add(-time.Duration(item.minutes) * time.Minute)
-		if !at.Before(trigger) && at.Sub(trigger) < 10*time.Minute {
+		if t, err := time.Parse(time.RFC3339, item.date); err == nil && dueAt(t, item.minutes, at) {
 			out = append(out, due{t, item.label})
 		}
 	}
@@ -79,7 +99,9 @@ type target struct {
 	prefs         Prefs
 }
 
-const recipients = `SELECT id,'email',email,prefs FROM accounts WHERE email IS NOT NULL AND json_extract(prefs,'$.email')=1 AND id NOT IN (SELECT uid FROM paused_notifications)
+const recipients = `SELECT id,'email',email,prefs FROM accounts
+ WHERE CASE WHEN email IS NOT NULL AND json_valid(prefs) THEN json_extract(prefs,'$.email') END=1
+ AND id NOT IN (SELECT uid FROM paused_notifications)
  UNION ALL SELECT d.uid,d.id,d.body,a.prefs FROM devices d JOIN accounts a ON a.id=d.uid WHERE d.uid NOT IN (SELECT uid FROM paused_notifications)`
 
 func targets(q queryer) ([]target, error) {
@@ -108,24 +130,28 @@ func (a *App) dispatch(ctx context.Context) {
 	}
 	a.dispatchChanges(ctx, all)
 	a.dispatchCodes(ctx, all, now())
+	if len(all) == 0 || ctx.Err() != nil {
+		return
+	}
 	a.dispatchTasks(ctx, all, time.Now())
 	events, e := a.allEvents()
 	if e != nil {
 		return
 	}
-	for _, t := range all {
-		for _, ev := range events {
+	for _, ev := range events {
+		at := time.Now()
+		if !mayRemind(ev, at) {
+			continue
+		}
+		for _, t := range all {
 			if ctx.Err() != nil {
 				return
-			}
-			if ev.Kind == "code" {
-				continue
 			}
 			rule, ok := t.prefs.match(ev)
 			if !ok || t.prefs.completed(ev) {
 				continue
 			}
-			for _, d := range reminders(ev, rule, time.Now()) {
+			for _, d := range reminders(ev, rule, at) {
 				a.send(ctx, t, ev, d)
 			}
 		}
@@ -161,9 +187,21 @@ func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 	key := deliveryKey(ev.ID)
 	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
 	body := d.at.In(cn).Format("01 月 02 日 15:04") + " " + d.label + "（北京时间）"
-	a.deliver(ctx, t, ev, key, "游戏日程提醒", title, body)
+	a.deliver(ctx, t, key, notification{
+		path: eventPath(ev.ID), title: title, body: body,
+		email: func() mailContent { return scheduleMail(ev, d) },
+	})
 }
-func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, title, body string) {
+
+func eventPath(id string) string { return "/?event=" + url.QueryEscape(id) }
+
+type notification struct {
+	path, title, body string
+	// Format the longer email only after deduplication and channel checks.
+	email func() mailContent
+}
+
+func (a *App) deliver(ctx context.Context, t target, key string, n notification) {
 	smtp := a.smtp.Load()
 	if t.id == "email" && !smtp.Enabled {
 		return // Do not consume delivery attempts while email is paused.
@@ -172,20 +210,16 @@ func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, tit
 	if e != nil {
 		return
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
 		return
-	}
-	url := a.origin + "/?event=" + ev.ID
-	if ev.Kind == "task" {
-		url = a.origin + "/subscriptions/tasks"
 	}
 	if t.id == "email" {
 		var email string
 		if a.db.QueryRow("SELECT email FROM accounts WHERE id=?", t.uid).Scan(&email) != nil || email != t.data {
 			return
 		}
-		e = a.mail(ctx, *smtp, email, "Gentian · "+subject, title+"\n"+body+"\n"+url+"\n\n管理订阅或关闭邮件提醒 "+a.origin+"/subscriptions")
+		e = a.sendMail(ctx, *smtp, email, n.path, n.email())
 	} else {
 		var current string
 		var sub webpush.Subscription
@@ -196,7 +230,7 @@ func (a *App) deliver(ctx context.Context, t target, ev Event, key, subject, tit
 		if e1 != nil || json.Unmarshal([]byte(raw), &sub) != nil {
 			return
 		}
-		result, err := webpush.SendNotificationWithContext(ctx, []byte(pack(map[string]string{"title": title, "body": body, "url": url, "tag": key})), &sub, &webpush.Options{
+		result, err := webpush.SendNotificationWithContext(ctx, []byte(pack(map[string]string{"title": n.title, "body": n.body, "url": a.origin + n.path, "tag": key})), &sub, &webpush.Options{
 			TTL: 300, HTTPClient: a.client, Subscriber: env("VAPID_CONTACT", a.origin), VAPIDPrivateKey: a.vapidPriv, VAPIDPublicKey: a.vapidPub,
 		})
 		if err != nil {

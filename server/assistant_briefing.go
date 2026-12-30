@@ -26,14 +26,24 @@ type briefTask struct {
 }
 
 func (s *assistantSession) taskList(game string, from, to time.Time, current bool, sections []string) ([]briefTask, error) {
+	if sections != nil && !slices.Contains(sections, "daily") && !slices.Contains(sections, "weekly") {
+		return []briefTask{}, nil
+	}
 	p := s.prefs
 	p.Games = maps.Clone(p.Games)
 	for g := range p.Games {
-		if !s.allowed(g) || game != "" && g != game {
+		if !s.allowed(g) || game != "" && g != game || len(p.Games[g].Tasks) == 0 {
 			delete(p.Games, g)
 		}
 	}
-	tasks, err := s.book.occurrences(s.tx, s.uid, p, from, to)
+	if len(p.Games) == 0 {
+		return []briefTask{}, nil
+	}
+	book, err := readCycles(s.tx)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := book.occurrences(s.tx, s.uid, p, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +54,7 @@ func (s *assistantSession) taskList(game string, from, to time.Time, current boo
 		}
 		if sections != nil {
 			k := "daily"
-			if series := s.book[seriesKey(t.Game, t.Task)]; len(series) > 0 && series.at(t.Start).Days > 1 {
+			if series := book[seriesKey(t.Game, t.Task)]; len(series) > 0 && series.at(t.Start).Days > 1 {
 				k = "weekly"
 			}
 			if t.Done || !slices.Contains(sections, k) {
@@ -170,9 +180,12 @@ func (s *assistantSession) briefing(in briefingInput) (toolResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	drops, err := recentDrops(s.tx, s.at.Unix())
-	if err != nil {
-		return nil, err
+	var drops []codeDrop
+	if !custom || slices.Contains(sections, "codes") || slices.Contains(sections, "starts") || slices.Contains(sections, "deadlines") || slices.Contains(sections, "briefs") {
+		drops, err = recentDrops(s.tx, s.at.Unix())
+		if err != nil {
+			return nil, err
+		}
 	}
 	agenda, err := s.agenda(scheduleInput{Game: in.Game}, from, to, drops, true, sections)
 	if err != nil {

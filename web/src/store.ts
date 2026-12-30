@@ -87,6 +87,9 @@ export const match = (ev: Item) => !!me.value?.id && follows(ev, me.value.prefs)
 export const subscribedGames = computed(() =>
   games.value.filter((g) => !me.value?.id || !!me.value.prefs.games[g.id]),
 )
+export const availableGames = computed(() =>
+  games.value.filter((g) => !me.value?.id || !me.value.prefs.games[g.id]),
+)
 export const personalDrops = computed(() =>
   drops.value.filter((d) => showDrop(d, me.value?.id ? me.value.prefs : undefined)),
 )

@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyGameCodes,
+  addGames,
+  newGameIds,
   gameCodesSetup,
   applyRules,
   calendarLinks,
@@ -126,4 +128,22 @@ test('local links are never offered to remote providers, unsafe protocols are re
   ]) {
     assert.equal(calendarLinks(invalid), undefined)
   }
+})
+
+test('adding games never edits saved subscriptions, even when login or another tab changes the draft', () => {
+  const p = prefs()
+  p.games.ys = { ...rule, types: [], tasks: { daily: '21:30' } }
+  p.games.sr = { ...rule, types: [], codes: { ...silent, mode: 'each' } }
+  const previous = structuredClone(p)
+  const draft = ['ys', 'ak', 'sr']
+  assert.deepEqual(newGameIds(draft, p), ['ak'])
+  assert.deepEqual(newGameIds(['ys', 'sr'], p), [])
+  assert.throws(() => addGames(p, draft, rule))
+  assert.throws(() => addGames(p, ['ak', 'ak'], rule))
+  assert.deepEqual(p, previous)
+  addGames(p, ['ak'], rule)
+  assert.deepEqual(p.games, { ...previous.games, ak: rule })
+  assert.throws(() => addGames(p, ['ak'], { ...rule, last: 0 }))
+  applyRules(p, ['ak'], { ...rule, last: 0 })
+  assert.equal(p.games.ak.last, 0)
 })

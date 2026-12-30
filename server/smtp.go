@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Only these fields and hasPassword are returned to the admin browser.
@@ -203,8 +204,7 @@ func (a *App) testSMTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "每分钟最多发送 5 封测试邮件，请稍后再试")
 		return
 	}
-	err := a.mail(r.Context(), c, req.To, "Gentian · 邮件服务测试",
-		"这是一封来自 "+a.origin+" 的测试邮件。收到此邮件说明本次 SMTP 测试成功。测试不会更改订阅或保存配置。")
+	err := a.sendMail(r.Context(), c, req.To, "", testMail(a.origin, c.implicitTLS(), time.Now()))
 	if err != nil {
 		msg := "测试邮件发送失败，请检查 SMTP 配置"
 		var safe smtpError

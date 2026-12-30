@@ -33,7 +33,7 @@
 
 ## 连接助手
 
-[安装说明](http://localhost:8080/skills/gentian)可公开分享，包含 [SKILL.md](../web/public/skills/gentian/SKILL.md) 和实例的 MCP 地址。链接中没有登录凭据。登录后从[我的订阅 → AI 助手](http://localhost:8080/subscriptions/ai)选择客户端，复制安装指令交给助手，按提示安装并在浏览器确认。支持只添加远程 MCP。复制链接不会立刻授权。
+[安装说明](http://localhost:8080/skills/gentian)可公开分享，包含 [SKILL.md](../web/public/skills/gentian/SKILL.md) 和实例的 MCP 地址。链接中没有登录凭据。登录后从[我的订阅 → AI 助手](http://localhost:8080/subscriptions/ai)复制同一段安装指令交给助手。助手根据自身环境安装 Skill，连接实例并引导浏览器授权。需要手动导入时展开「助手无法自动安装？」。复制链接不会立刻授权。
 
 以本机 Codex 为例，下载 Skill 文件到 `~/.agents/skills/gentian/SKILL.md`，添加服务。客户端自动发起登录时按提示完成。需要另行登录或请求进度写权限时使用第二条命令。
 
@@ -66,7 +66,7 @@ codex mcp login gentian --scopes subscriptions:read,completion:write,events:writ
 
 连接管理可逐项撤销写入权限。断开立即使该连接及待确认预览失效，已保存的订阅和任务进度保留。定时简报需要客户端具备调度能力并由用户启用。安装 Skill 不会自动开启推送。客户端保留的对话和查询结果由该客户端管理。
 
-安装格式见 [Agent Skills](https://agentskills.io/specification) 和 [Codex MCP](https://developers.openai.com/codex/mcp/)。本机验证了 Codex CLI 授权，以及 Claude Code 的服务注册、授权页面和拒绝回调。页面还提供 [Claude Code](https://code.claude.com/docs/en/mcp)、[Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)、[ChatGPT](https://developers.openai.com/plugins/build/auth) 与 VS Code 的配置指引，具体版本和账户权限仍需在客户端验证。云端助手需要可达的 HTTPS 地址。
+安装格式见 [Agent Skills](https://agentskills.io/specification) 和 [Codex MCP](https://developers.openai.com/codex/mcp/)。本机验证了 Codex CLI 授权，以及 Claude Code 的服务注册、授权页面和拒绝回调。不同助手的安装、远程 MCP 与 OAuth 支持情况可能不同。云端助手需要可达的 HTTPS 地址。
 
 ## 部署与维护
 

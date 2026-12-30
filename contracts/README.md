@@ -169,6 +169,7 @@
 | `GET /admin/users` | 可选 `page`、`q`（用户 ID 片段或完整邮箱）和 `channel`（`email`、`push`、`calendar`、`paused`）。返回脱敏邮箱、渠道状态、订阅偏好及数量统计，不返回任何登录凭据、推送地址或日历链接 |
 | `PUT /admin/users/{id}/notifications` | `{"paused":true}` 暂停邮件和推送，`false` 恢复。订阅偏好和私人日历不变。用户通过 `GET /me` 的 `notificationsPaused` 获取状态 |
 | `GET /admin/smtp` | 返回 `enabled`、`host`、`port`、`security`、`user`、`from`、`revision` 和 `hasPassword`。不返回密码。版本 0 代表尚未在后台保存 |
+| `GET /admin/smtp/preview` | 返回邮件示例数组，每项含 `name`、`subject`、`preview`、`text` 和 `html`。使用固定示例和站点公开地址，HTML 内嵌图标并停用链接。无需启用 SMTP，不读取收件人或发送邮件 |
 | `PUT /admin/smtp` | 提交邮件配置，成功后立即生效，返回格式同读取接口。邮件配置独立于模型配置，版本冲突返回 409 |
 | `POST /admin/smtp/test` | 使用同一配置体，额外传入 `to` 指定一个测试收件邮箱。停用时也允许测试。中继接收后返回 `true`，不保存配置。每站每分钟最多 5 次，超限返回 429，投递失败返回 502 |
 | `PUT /admin/config` | 保存下列配置并返回最新配置。读取时只给出 `hasKey`，不会返回密钥 |

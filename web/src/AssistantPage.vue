@@ -13,79 +13,21 @@ import {
 } from '@lucide/vue'
 import { api, errMessage, dateLabel } from './api'
 import { me, go, toast, run, busy, shortName, routeSearch } from './store'
-import SelectMenu from './SelectMenu.vue'
-import { allScopes, granted, type Connection } from './assistant'
+import { installPrompt, granted, type Connection } from './assistant'
 import BriefingPanel from './BriefingPanel.vue'
 const tab = ref(
   new URLSearchParams(routeSearch.value).get('tab') === 'briefing' ? 'briefing' : 'connect',
 )
 const props = defineProps<{ publicPage?: boolean }>()
-const clients = ['Codex', 'Claude Code', '其他助手']
-const client = ref('Codex')
-const other = ref('Claude')
-const others = ['Claude', 'ChatGPT', 'VS Code', '其他 MCP 客户端'].map((value) => ({
-  label: value,
-  value,
-}))
-const current = computed(() => (client.value === clients[2] ? other.value : client.value))
 const info = ref({ version: '', origin: location.origin })
 const endpoint = computed(() => info.value.origin + '/mcp')
-const link = computed(() => info.value.origin + '/skills/gentian')
-const skill = computed(() => link.value + '/SKILL.md')
+const skill = computed(() => info.value.origin + '/skills/gentian/SKILL.md')
 const source = computed(() => {
   const tag = /^(v\d+\.\d+\.\d+)(?:-[a-f0-9]{12})?$/.exec(info.value.version)?.[1]
   return tag ? 'https://github.com/leafliber/Gentian/tree/' + tag + '/web/public/skills/gentian' : ''
 })
-const command = computed(() => {
-  const url = endpoint.value
-  switch (current.value) {
-    case 'Codex':
-      return 'codex mcp add gentian --url ' + url + '\ncodex mcp login gentian --scopes ' + allScopes
-    case 'Claude Code':
-      return 'claude mcp add --transport http gentian ' + url
-    case 'VS Code':
-      return JSON.stringify({ servers: { gentian: { type: 'http', url } } }, null, 2)
-    default:
-      return url
-  }
-})
-const instruction = computed(() => {
-  const ask = '读取 ' + skill.value + '，按 Agent Skills 规范安装为 gentian。'
-  const connect =
-    '连接当前实例 ' +
-    endpoint.value +
-    '，在浏览器让我选择游戏和授权范围。写入权限默认关闭，连接后先用 list_subscriptions 核对权限，再用 get_briefing 查看本期任务。不要索取凭据。'
-  if (client.value === 'Codex')
-    return (
-      (!source.value ? ask : '请用 $skill-installer 从 ' + source.value + ' 安装 gentian。') +
-      ' 配置远程 MCP 服务 gentian，登录时通过 --scopes ' +
-      allScopes +
-      ' 展示各项可选权限。' +
-      connect
-    )
-  if (client.value === 'Claude Code')
-    return (
-      ask +
-      ' 保存到 ~/.claude/skills/gentian/SKILL.md，使用 claude mcp add --transport http gentian ' +
-      endpoint.value +
-      ' 添加服务，在 /mcp 中发起登录。' +
-      connect
-    )
-  return command.value
-})
-const hints = computed(
-  () =>
-    (
-      ({
-        Codex: '将安装指令发给 Codex，按提示完成安装。重新打开会话后使用 $gentian。',
-        'Claude Code': '把指令交给 Claude Code，安装后通过 /mcp 选择 gentian 并登录。',
-        Claude: '在连接器中添加远程 MCP，选择自动注册（DCR），随后点击连接。',
-        ChatGPT: '在支持自定义 MCP 的开发者模式中添加该地址，使用 OAuth 和动态注册。',
-        'VS Code': '在工作区 .vscode/mcp.json 中合并以下配置，启动服务并完成授权。',
-        '其他 MCP 客户端': '需要支持远程 HTTP、OAuth 动态注册和本地回调。普通聊天可通过网页查看日程。',
-      }) as Record<string, string>
-    )[current.value],
-)
+const instruction = computed(() => installPrompt(info.value.origin))
+const instructions = ref<HTMLDetailsElement>()
 const list = ref<Connection[]>([]),
   failure = ref(''),
   working = ref(false),
@@ -146,14 +88,15 @@ async function copy(value: string, key: string) {
     await navigator.clipboard.writeText(value)
     toast('已复制' + key)
   } catch {
-    toast('浏览器未授权复制，请手动选择下方内容')
+    if (value === instruction.value && instructions.value) instructions.value.open = true
+    toast('自动复制失败，请手动选择要复制的内容')
   }
 }
 async function refresh() {
   if (working.value) return
   working.value = true
   try {
-    info.value = await api('assistant')
+    if (!info.value.version) info.value = await api('assistant')
     if (!props.publicPage && me.value?.id) list.value = await api<Connection[]>('me/assistants')
     failure.value = ''
   } catch (e) {
@@ -240,51 +183,33 @@ onUnmounted(() => {
             >
           </template>
         </div>
-        <h2>选择你的助手</h2>
-        <div class="clients">
-          <button
-            v-for="item in clients"
-            :key="item"
-            :aria-pressed="client === item"
-            @click="client = item"
-          >
-            {{ item }}
-          </button>
-        </div>
-        <SelectMenu v-if="client === clients[2]" label="其他客户端" v-model="other" :options="others" />
+        <h2>{{ publicPage ? '把安装指令发给助手' : '安装 Gentian Skill' }}</h2>
+        <p class="install-hint">
+          复制下方指令，粘贴到助手的对话中。助手会根据当前环境安装 Skill，并引导你连接本站。
+        </p>
         <div class="install">
-          <div class="bar">
-            <b>{{ client === clients[2] ? 'MCP 服务地址' : 'Skill 安装链接' }}</b><small
-              ><Link2 /> 公开可分享</small
-            >
-          </div>
-          <button class="address" @click="copy(client === clients[2] ? endpoint : link, '链接')">
-            <code>{{ client === clients[2] ? endpoint : link }}</code><Copy />
+          <button class="primary wide" @click="copy(instruction, '安装指令')">
+            <Copy />复制安装指令
           </button>
-          <p>{{ hints }}</p>
-          <button
-            class="primary wide"
-            @click="copy(instruction, client === clients[2] ? '配置' : '安装指令')"
-          >
-            <Copy />{{ client === clients[2] ? '复制连接配置' : '复制安装指令' }}
-          </button>
-          <details>
-            <summary>{{ client === clients[2] ? '查看配置' : '查看指令与分步安装' }}</summary>
+          <details ref="instructions">
+            <summary>查看完整指令</summary>
             <pre>{{ instruction }}</pre>
-            <template v-if="client !== clients[2]">
-              <p>
-                下载 <a :href="skill" target="_blank" rel="noreferrer" class="link">SKILL.md</a>，放入
-                {{ client === 'Codex' ? '~/.agents/skills' : '~/.claude/skills' }}/gentian/。在终端添加
-                MCP 并完成登录。
-              </p>
-              <pre>{{ command }}</pre>
-              <button class="link" @click="copy(command, '命令')"><Copy />复制命令</button>
-            </template>
+          </details>
+          <details>
+            <summary>助手无法自动安装？</summary>
+            <p>
+              可将 <a :href="skill" target="_blank" rel="noreferrer" class="link">SKILL.md</a> 导入支持
+              Skill 的助手。需要手动连接时，添加以下远程 MCP 服务并在浏览器授权。
+            </p>
+            <button class="address" @click="copy(endpoint, '服务地址')" aria-label="复制 MCP 服务地址">
+              <code>{{ endpoint }}</code><Copy />
+            </button>
+            <p>如果助手不支持远程 MCP 和 OAuth，请在网页查看私人日程。</p>
           </details>
         </div>
         <div class="setting">
           <LockKeyhole /><span
-            >首次连接请在浏览器授权<small>{{
+            >在浏览器选择游戏，按需授权<small>{{
               list.length && !active
                 ? '已授权，等待客户端首次查询。'
                 : '复制或安装不会自动获得任何账号权限。'
@@ -428,6 +353,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 .title p,
+.install-hint,
 .install p,
 .hint-box p,
 .connection p {
@@ -438,7 +364,6 @@ onUnmounted(() => {
   padding: 24px;
 }
 .steps,
-.clients,
 .choices,
 .steps span,
 .reply {
@@ -476,10 +401,6 @@ onUnmounted(() => {
   flex: 1;
   background: var(--line);
 }
-.clients {
-  margin: 14px 0;
-}
-.clients button,
 .choices button {
   border: 1px solid var(--line);
   background: var(--paper);
@@ -488,7 +409,6 @@ onUnmounted(() => {
   flex: 1;
   border-radius: 11px;
 }
-.clients button[aria-pressed='true'],
 .choices button[aria-pressed='true'] {
   background: var(--tint);
   color: var(--accent);
@@ -511,13 +431,9 @@ onUnmounted(() => {
   background: var(--soft);
   border-radius: 14px;
 }
-.install small,
 .security svg,
 .badge {
   color: var(--good);
-}
-.install small svg {
-  width: 15px;
 }
 .address,
 pre {
@@ -535,6 +451,9 @@ pre {
   margin-top: 10px;
   border: 1px solid var(--line);
   user-select: text;
+}
+.address code {
+  min-width: 0;
 }
 .address svg {
   color: var(--accent);
@@ -599,13 +518,8 @@ summary {
   .assistant-grid section {
     padding: 16px;
   }
-  .clients button {
-    font-size: 12px;
-    padding: 2px;
-  }
   .steps,
   .steps span,
-  .clients,
   .choices {
     gap: 6px;
   }

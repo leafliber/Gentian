@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allScopes, describeBriefing, granted, jobPrompt } from '../src/assistant.ts'
+import { allScopes, installPrompt, describeBriefing, granted, jobPrompt } from '../src/assistant.ts'
 
 test('existing task permission stays independent from optional writes', () => {
   assert.deepEqual(granted({ writable: false, writes: [] }), [])
@@ -38,4 +38,16 @@ test('briefing review and client instruction use the same timezone and time', ()
     prompt,
     /set_completion|set_code_marks|set_event_completion|set_changes_seen|preview_subscription/,
   )
+})
+
+test('one install prompt uses the public origin, never the client name, session or query string', () => {
+  const prompt = installPrompt(
+    'https://user:secret@example.test:8443/subscriptions/ai?token=private#fragment',
+  )
+  assert.ok(prompt.includes('https://example.test:8443/skills/gentian/SKILL.md'))
+  assert.ok(prompt.includes('https://example.test:8443/mcp'))
+  assert.match(prompt, /OAuth.*默认只读/)
+  assert.ok(prompt.includes(allScopes))
+  assert.match(prompt, /list_subscriptions/)
+  assert.doesNotMatch(prompt, /secret|private|fragment|Codex|Claude|ChatGPT|VS Code|\.claude/)
 })

@@ -125,11 +125,15 @@ type changeJob struct {
 	old, ev                        Event
 }
 
+// Probe the delivery PK for each queued job. Materializing all historical
+// delivery IDs here is expensive even when there are no pending jobs.
+const pruneChangesSQL = `DELETE FROM change_outbox WHERE created<? OR EXISTS (
+ SELECT 1 FROM deliveries d WHERE d.id=change_outbox.delivery AND (d.done=1 OR d.attempts>=3))`
+
 func (a *App) dispatchChanges(ctx context.Context, all []target) {
 	// Coalesce a chain of edits into the latest schedule relative to the
 	// subscriber's last version. Retire exhausted jobs across restarts.
-	_, e := a.db.Exec(`DELETE FROM change_outbox WHERE created<? OR delivery IN
-        (SELECT id FROM deliveries WHERE done=1 OR attempts>=3)`, now()-86400)
+	_, e := a.db.Exec(pruneChangesSQL, now()-86400)
 	if e != nil {
 		return
 	}
@@ -191,7 +195,10 @@ func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
 	}
 	body += "（北京时间）"
 	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
-	a.deliver(ctx, t, ev, j.key, "游戏"+reason, reason+" · "+title, body)
+	a.deliver(ctx, t, j.key, notification{
+		path: eventPath(ev.ID), title: reason + " · " + title, body: body,
+		email: func() mailContent { return changeMail(j.old, ev) },
+	})
 	a.db.Exec(`DELETE FROM change_outbox WHERE delivery=? AND EXISTS(
         SELECT 1 FROM deliveries WHERE id=delivery AND (done=1 OR attempts>=3))`, j.key)
 }

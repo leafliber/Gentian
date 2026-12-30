@@ -13,6 +13,24 @@ export const permissions = [
   { scope: 'changes:write', name: '变动已读', hint: '将指定的订阅变动标为已读，未指定的消息保留。' },
 ]
 export const allScopes = ['subscriptions:read', ...permissions.map((p) => p.scope)].join(',')
+// Only public instance URLs belong in a prompt shared with another application.
+export function installPrompt(site: string) {
+  const origin = new URL(site).origin
+  return [
+    '请为我安装 Gentian 游戏订阅 Skill，并连接我的 Gentian 站点。',
+    '1. 读取 ' +
+      origin +
+      '/skills/gentian/SKILL.md，按当前环境支持的 Agent Skills 安装方式安装为 gentian。已有同名 Skill 时先核对来源，避免重复安装或覆盖个人修改。',
+    '2. 使用当前环境的远程 MCP 配置方式连接 ' +
+      origin +
+      '/mcp（Streamable HTTP）。复用同一站点的现有连接，不覆盖其他站点。',
+    '3. 如需登录，发起 OAuth 浏览器授权，由我选择游戏和权限。默认只读。支持的权限为 ' +
+      allScopes +
+      '，每项写入都须由我单独同意。不要索取或输出令牌、验证码、Cookie 或私人日历链接。',
+    '4. 授权后调用 list_subscriptions 核对连接和实际权限，告知我安装结果。不要修改订阅、任务或提醒。若缺少安装或连接能力，说明哪一步未完成，并给出适用于当前环境的手动步骤。',
+  ].join('\n')
+}
+
 export interface Connection {
   id: string
   name: string

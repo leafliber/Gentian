@@ -59,11 +59,18 @@ export function phase(e: Item, all: Item[], now: number) {
   return '进行中'
 }
 export function actionable(e: Item, all: Item[], now: number) {
-  return (
-    (e.kind === 'event' || e.kind === 'banner') &&
-    phase(e, all, now) === '进行中' &&
-    (!!e.start || /即日起|现已开启|现已开放/.test(e.evidence))
-  )
+  // A person can confirm their own completion with a known deadline alone.
+  // Keep future season gates, uncertain dates and expired entries excluded.
+  return (e.kind === 'event' || e.kind === 'banner') && phase(e, all, now) === '进行中'
+}
+// Use the same seven local dates as the default calendar. Date-only
+// announcements have no trustworthy second for a countdown.
+export function homeDeadlines(list: Item[], all: Item[], now: number) {
+  const end = shift(localDay(new Date(now)), 7)
+  return moments(
+    list.filter((e) => e.end.length > 10 && actionable(e, all, now)),
+    true,
+  ).filter((n) => n.day < end && n.at !== null && n.at > now)
 }
 export function closing(e: Item, all: Item[], now: number) {
   return phase(e, all, now) === '进行中' && e.end.length > 10 && Date.parse(e.end) < now + 48 * 3600000

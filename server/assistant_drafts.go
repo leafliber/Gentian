@@ -178,7 +178,11 @@ func (s *assistantSession) preview(in subscriptionEdit) (map[string]any, error) 
 		}
 	}
 	if in.Task != "" {
-		for _, c := range s.book.catalog(s.at) {
+		book, err := readCycles(s.tx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range book.catalog(s.at) {
 			if c.Game == in.Game && c.ID == in.Task {
 				body.Cycle = &c
 				break
@@ -328,6 +332,9 @@ func (a *App) reviewDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Approve == nil {
+		if internal(w, tx.Commit()) {
+			return
+		}
 		respond(w, map[string]any{"client": client, "expires": expires, "before": before, "after": after, "edit": body.Edit, "cycle": body.Cycle, "drop": body.Drop, "granted": slices.Contains(scope, game), "scopes": strings.Fields(scopeString(writable, strings.Fields(extras)...)), "routine": p.Routine})
 		return
 	}

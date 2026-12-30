@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +22,7 @@ type smtpError string
 
 func (e smtpError) Error() string { return string(e) }
 
-func sendSMTP(ctx context.Context, c smtpConfig, to, subject, body string) error {
+func sendSMTP(ctx context.Context, c smtpConfig, to string, msg mailMessage) error {
 	if !c.Enabled || c.Host == "" || !validMailbox(c.sender()) || !validMailbox(to) {
 		return smtpError("请检查 SMTP 配置和邮件地址")
 	}
@@ -38,10 +42,10 @@ func sendSMTP(ctx context.Context, c smtpConfig, to, subject, body string) error
 	defer stop()
 	conn.SetDeadline(time.Now().Add(18 * time.Second))
 	cfg := &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}
-	return smtpExchange(conn, cfg, c, to, subject, body)
+	return smtpExchange(conn, cfg, c, to, msg)
 }
 
-func smtpExchange(conn net.Conn, cfg *tls.Config, c smtpConfig, to, subject, body string) error {
+func smtpExchange(conn net.Conn, cfg *tls.Config, c smtpConfig, to string, msg mailMessage) error {
 	if c.implicitTLS() {
 		secure := tls.Client(conn, cfg)
 		if err := secure.Handshake(); err != nil {
@@ -75,19 +79,55 @@ func smtpExchange(conn net.Conn, cfg *tls.Config, c smtpConfig, to, subject, bod
 	if err != nil {
 		return smtpError("SMTP 服务器拒绝接收邮件正文")
 	}
-	encode := base64.StdEncoding.EncodeToString
-	var data strings.Builder
-	fmt.Fprintf(&data, "From: Gentian <%s>\r\nTo: <%s>\r\nDate: %s\r\nSubject: =?UTF-8?B?%s?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", from, to, time.Now().Format(time.RFC1123Z), encode([]byte(subject)))
-	payload := encode([]byte(body))
-	for len(payload) > 0 {
-		n := min(76, len(payload))
-		data.WriteString(payload[:n] + "\r\n")
-		payload = payload[n:]
-	}
-	if _, err = w.Write([]byte(data.String())); err != nil || w.Close() != nil {
+	if _, err = w.Write(encodeMail(from, to, msg)); err != nil || w.Close() != nil {
 		return smtpError("邮件提交失败，请检查网络和服务商的发送限制")
 	}
 	// The relay accepted DATA. A failed QUIT should not trigger another delivery.
 	client.Quit()
 	return nil
+}
+
+// The HTML alternative owns its inline icon. Text-only readers get the first
+// part directly, including action URLs. No request is made to fetch artwork.
+func encodeMail(from, to string, msg mailMessage) []byte {
+	var buf bytes.Buffer
+	alternatives := multipart.NewWriter(&buf)
+	subject := mime.BEncoding.Encode("UTF-8", mailCopy(msg.Subject, 72))
+	subject = strings.ReplaceAll(subject, "?= =?", "?=\r\n =?")
+	fmt.Fprintf(&buf, "From: Gentian <%s>\r\nTo: <%s>\r\nDate: %s\r\n", from, to, time.Now().Format(time.RFC1123Z))
+	fmt.Fprintf(&buf, "Message-ID: <%x@%s>\r\nSubject: %s\r\n", random(16), from[strings.LastIndexByte(from, '@')+1:], subject)
+	fmt.Fprintf(&buf, "MIME-Version: 1.0\r\nContent-Type: multipart/alternative;\r\n boundary=\"%s\"\r\n\r\n", alternatives.Boundary())
+
+	// All MIME writes below target a bytes.Buffer. Explicitly wrap base64
+	// so HTML layout and long, unbroken codes never become long SMTP lines.
+	part := func(m *multipart.Writer, contentType string, data []byte) {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Type", contentType)
+		h.Set("Content-Transfer-Encoding", "base64")
+		if contentType == "image/png" {
+			h.Set("Content-ID", "<gentian-mark@assets.gentian>")
+			h.Set("Content-Disposition", "inline")
+		}
+		w, _ := m.CreatePart(h)
+		payload := base64.StdEncoding.EncodeToString(data)
+		for len(payload) > 76 {
+			fmt.Fprint(w, payload[:76], "\r\n")
+			payload = payload[76:]
+		}
+		fmt.Fprint(w, payload)
+	}
+	canonical := func(s string) []byte {
+		return []byte(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n"))
+	}
+	part(alternatives, "text/plain; charset=UTF-8", canonical(msg.Text))
+	boundary := token()
+	htmlPart, _ := alternatives.CreatePart(textproto.MIMEHeader{"Content-Type": {`multipart/related; type="text/html"; boundary="` + boundary + `"`}})
+	related := multipart.NewWriter(htmlPart)
+	// token returns 43 URL-safe characters, a valid MIME boundary.
+	related.SetBoundary(boundary)
+	part(related, "text/html; charset=UTF-8", canonical(msg.HTML))
+	part(related, "image/png", mailMark)
+	related.Close()
+	alternatives.Close()
+	return buf.Bytes()
 }

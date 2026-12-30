@@ -2,11 +2,14 @@
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Hourglass, Clock3 } from '@lucide/vue'
 import { countdown, type Moment } from './agenda'
-import { eventStage, eventTitle, format } from './api'
-import { completed, cover, fallback, logo, name } from './store'
+import { eventStage, eventTitle, format, type Item } from './api'
+import { completed, cover, fallback, logo, name, match, items } from './store'
+
+import EventAction from './EventAction.vue'
+import { actionable } from './personal'
 
 const props = defineProps<{ deadlines: Moment[] }>()
-const emit = defineEmits<{ detail: [id: string]; all: [] }>()
+const emit = defineEmits<{ detail: [id: string]; all: [entries: Item[]] }>()
 const tick = ref(Date.now())
 let timer: number
 function start() {
@@ -29,17 +32,24 @@ const live = computed(() =>
   <section v-if="live.length" class="deadlines" aria-label="即将截止">
     <div class="bar">
       <h2><Hourglass />即将截止</h2>
-      <button v-if="live.length > 3" class="quiet" @click="emit('all')">
+      <button
+        v-if="live.length > 3"
+        class="quiet"
+        @click="
+          emit(
+            'all',
+            live.map((n) => n.item),
+          )
+        "
+      >
         查看全部 {{ live.length }} 项<ArrowRight />
       </button>
     </div>
     <div class="deadline-set">
-      <button
+      <article
         v-for="{ item, at } in live.slice(0, 3)"
         :key="item.id"
         :data-game="item.game"
-        :title="item.title + ' · ' + format(item.end) + ' 截止'"
-        @click="emit('detail', item.id)"
         :class="['deadline-tile', { urgent: at! - tick < 86400000 }]"
       >
         <img
@@ -49,15 +59,30 @@ const live = computed(() =>
           @error="fallback($event, item.game)"
         />
         <span class="byline"><img :src="logo(item.game)" alt="" />{{ name(item.game) }}</span>
-        <strong
-          >{{ eventTitle(item)
-          }}<template v-if="eventStage(item)"> · {{ eventStage(item) }}</template></strong
+        <button
+          class="deadline-open"
+          @click="emit('detail', item.id)"
+          :title="item.title + ' · ' + format(item.end) + ' 截止'"
+          :aria-label="name(item.game) + ' ' + eventTitle(item) + ' ' + format(item.end) + ' 截止'"
         >
-        <span class="remaining">
-          <b><Clock3 />{{ countdown(at!, tick) }}</b>
-          <time :datetime="item.end">{{ format(item.end) }} 截止</time>
-        </span>
-      </button>
+          <strong
+            >{{ eventTitle(item)
+            }}<template v-if="eventStage(item)"> · {{ eventStage(item) }}</template></strong
+          >
+        </button>
+        <div class="tile-bottom">
+          <span class="remaining">
+            <b><Clock3 />{{ countdown(at!, tick) }}</b>
+            <time :datetime="item.end">{{ format(item.end) }} 截止</time>
+          </span>
+          <EventAction
+            v-if="match(item) && actionable(item, items, tick)"
+            :item="item"
+            :now="tick"
+            :expired="false"
+          />
+        </div>
+      </article>
     </div>
   </section>
 </template>
@@ -109,8 +134,46 @@ const live = computed(() =>
 .deadline-tile[data-game='zzz'] {
   --shade: #5b3928;
 }
-.deadlines .deadline-tile:hover {
+.deadline-open,
+.deadline-open:hover:not(:disabled) {
   color: white;
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+}
+.deadline-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 15px;
+}
+.deadline-open:focus-visible::after {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+.tile-bottom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.tile-bottom :deep(.event-action.finish) {
+  background: #121d3bc9;
+  border-color: #ffffff80;
+  color: white;
+}
+.tile-bottom :deep(.event-action.finish:hover) {
+  background: #233157;
+  border-color: white;
+}
+.tile-bottom .remaining:not(:only-child) {
+  width: auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 .art,
 .deadline-tile::after {
@@ -175,7 +238,6 @@ const live = computed(() =>
   width: 100%;
   flex-wrap: wrap;
   justify-content: space-between;
-  margin-top: auto;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   gap: 4px 12px;

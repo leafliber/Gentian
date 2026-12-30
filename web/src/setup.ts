@@ -34,6 +34,18 @@ export function validSelection(picks: string[], rule: Rule) {
   )
 }
 
+export function newGameIds(picks: string[], prefs: Prefs) {
+  return [...new Set(picks)].filter((id) => !prefs.games[id])
+}
+
+// An add wizard can outlive a login or a revision conflict. Never turn it
+// into an edit or partially apply a stale selection at commit time.
+export function addGames(prefs: Prefs, picks: string[], rule: Rule) {
+  if (!validSelection(picks, rule) || newGameIds(picks, prefs).length !== picks.length)
+    throw new Error('订阅已变化，请重新选择要添加的游戏')
+  applyRules(prefs, picks, rule)
+}
+
 export function applyRules(prefs: Prefs, picks: string[], rule: Rule) {
   for (const id of picks) {
     const next = { ...rule, types: [...rule.types] }

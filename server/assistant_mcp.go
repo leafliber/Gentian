@@ -22,7 +22,6 @@ type assistantSession struct {
 	briefingPrefs   briefingProfile
 	prefs           Prefs
 	revision        int
-	book            cycleBook
 	at              time.Time
 }
 
@@ -69,10 +68,6 @@ func assistantTool[T any](a *App, server *mcp.Server, name, description string, 
 			if err != nil {
 				return nil, nil, errTool
 			}
-			s.book, err = readCycles(tx)
-			if err != nil {
-				return nil, nil, errTool
-			}
 			result, err := fn(s, in)
 			if err != nil {
 				if !slices.Contains([]error{errGrant, errQuery, errDraft, errStaleTask, errOutdated, errCursor, errProfile}, err) {
@@ -107,8 +102,12 @@ func (s *assistantSession) subscriptions(_ struct{}) (toolResult, error) {
 			rules[game] = rule
 		}
 	}
+	book, err := readCycles(s.tx)
+	if err != nil {
+		return nil, err
+	}
 	tasks := []cycleSpec{}
-	for _, c := range s.book.catalog(s.at) {
+	for _, c := range book.catalog(s.at) {
 		if s.allowed(c.Game) {
 			tasks = append(tasks, c)
 		}

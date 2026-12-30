@@ -132,6 +132,10 @@ type cycleSeries []cycleSpec
 type cycleBook map[string]cycleSeries
 
 func seriesKey(g, id string) string { return g + "/" + id }
+
+const cycleRulesSQL = `SELECT s.rules FROM cycle_scans s JOIN docs d ON d.id=s.doc AND s.hash=d.hash
+ WHERE s.rules NOT IN ('[]','null') ORDER BY s.doc`
+
 func readCycles(q queryer) (cycleBook, error) {
 	book := cycleBook{}
 	add := func(c cycleSpec) { k := seriesKey(c.Game, c.ID); book[k] = append(book[k], c) }
@@ -140,7 +144,7 @@ func readCycles(q queryer) (cycleBook, error) {
 			add(c)
 		}
 	}
-	rows, err := q.Query(`SELECT s.rules FROM cycle_scans s JOIN docs d ON d.id=s.doc AND s.hash=d.hash WHERE s.rules!='[]' ORDER BY s.doc`)
+	rows, err := q.Query(cycleRulesSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +380,7 @@ func (series cycleSeries) instances(from, to time.Time, s routineSettings, custo
 	}
 	return out
 }
-func (book cycleBook) occurrences(q queryer, uid string, p Prefs, from, to time.Time) ([]occurrence, error) {
+func (book cycleBook) instances(p Prefs, from, to time.Time) []occurrence {
 	list := []occurrence{}
 	for g, r := range p.Games {
 		for id, v := range r.Tasks {
@@ -385,18 +389,33 @@ func (book cycleBook) occurrences(q queryer, uid string, p Prefs, from, to time.
 			}
 		}
 	}
+	return list
+}
+
+func (book cycleBook) occurrences(q queryer, uid string, p Prefs, from, to time.Time) ([]occurrence, error) {
+	return withProgress(q, uid, book.instances(p, from, to))
+}
+
+// Probe the existing (uid, instance) key in one query. A postponed reset
+// can move the saved end outside the window without changing the instance.
+const taskProgressSQL = `SELECT instance,done,version,updated FROM task_progress
+ WHERE uid=? AND instance IN (SELECT value FROM json_each(?))`
+
+func withProgress(q queryer, uid string, list []occurrence) ([]occurrence, error) {
 	if len(list) == 0 {
 		return list, nil
 	}
-	rows, err := q.Query("SELECT instance,done,version,updated FROM task_progress WHERE uid=? AND ends>?", uid, from.Unix())
+	ids := make([]string, len(list))
+	index := make(map[string]*occurrence, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
+		index[list[i].ID] = &list[i]
+	}
+	rows, err := q.Query(taskProgressSQL, uid, pack(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	index := map[string]*occurrence{}
-	for i := range list {
-		index[list[i].ID] = &list[i]
-	}
 	for rows.Next() {
 		var id string
 		var done bool
