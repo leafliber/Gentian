@@ -49,7 +49,7 @@ func (a *App) codeSync(ctx context.Context, game string, manual bool) error {
 	if e != nil {
 		return e
 	}
-	drops, e := loadDrops(a.db, "WHERE game=? AND anchor>=?", game, at-60*daySeconds)
+	drops, e := loadDrops(a.db, "WHERE game=? AND anchor>=? AND json_extract(body,'$.category') IS NULL", game, at-60*daySeconds)
 	if e != nil {
 		return e
 	}
@@ -81,7 +81,7 @@ func (a *App) codeSync(ctx context.Context, game string, manual bool) error {
 	if e != nil {
 		return e
 	}
-	drops, e = loadDrops(a.db, "WHERE game=? AND anchor>=?", game, at-2*daySeconds)
+	drops, e = loadDrops(a.db, "WHERE game=? AND anchor>=? AND json_extract(body,'$.category') IS NULL", game, at-2*daySeconds)
 	if e != nil {
 		return e
 	}
@@ -139,6 +139,8 @@ func (a *App) codeLoop(ctx context.Context, game string) {
 	}
 }
 func (a *App) codeRoutes(m *http.ServeMux) {
+	m.HandleFunc("PUT /api/v1/admin/games/{game}/rewards", a.controlRewards)
+	m.HandleFunc("POST /api/v1/admin/games/{game}/rewards/sync", a.controlRewards)
 	m.HandleFunc("GET /api/v1/code-drops", a.codeList)
 	m.HandleFunc("GET /api/v1/code-drops/{id}", a.codeList)
 	m.HandleFunc("GET /api/v1/admin/code-drops", a.codeList)
@@ -178,12 +180,12 @@ func (a *App) controlCodes(w http.ResponseWriter, r *http.Request) {
 func (a *App) codeList(w http.ResponseWriter, r *http.Request) {
 	game := r.URL.Query().Get("game")
 	id := r.PathValue("id")
-	if game != "" && !supportsCodes(game) {
+	if game != "" && findGame(game).ID == "" {
 		http.NotFound(w, r)
 		return
 	}
 	if id != "" {
-		list, e := loadDrops(a.db, "WHERE id=?", id)
+		list, e := publicDropByID(a.db, id)
 		if internal(w, e) {
 			return
 		}
@@ -192,7 +194,9 @@ func (a *App) codeList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s, _ := a.codeStatus(list[0].Game)
-		list[0].Checked = s.Success
+		if list[0].Category == "" {
+			list[0].Checked = s.Success
+		}
 		respond(w, list[0].publicAt(now()))
 		return
 	}
@@ -201,11 +205,18 @@ func (a *App) codeList(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "请选择游戏")
 			return
 		}
-		list, e := loadDrops(a.db, "WHERE game=?", game)
+		clause := "WHERE game=?"
+		switch r.URL.Query().Get("group") {
+		case "rewards":
+			clause += " AND json_extract(body,'$.category') IS NOT NULL"
+		case "live":
+			clause += " AND json_extract(body,'$.category') IS NULL"
+		}
+		list, e := loadDrops(a.db, clause, game)
 		if internal(w, e) {
 			return
 		}
-		rows, e := a.db.Query(`SELECT h.campaign,h.at,h.revision,h.note,h.body FROM code_history h JOIN code_drops d ON d.id=h.campaign WHERE d.game=? ORDER BY h.id DESC LIMIT 50`, game)
+		rows, e := a.db.Query(`SELECT h.campaign,h.at,h.revision,h.note,h.body FROM code_history h WHERE h.campaign IN (SELECT id FROM code_drops `+clause+`) ORDER BY h.id DESC LIMIT 50`, game)
 		if internal(w, e) {
 			return
 		}
@@ -237,7 +248,9 @@ func (a *App) codeList(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, d := range drops {
 		if game == "" || game == d.Game {
-			d.Checked = checked[d.Game]
+			if d.Category == "" {
+				d.Checked = checked[d.Game]
+			}
 			selected = append(selected, d)
 		}
 	}

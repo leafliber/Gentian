@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ExternalLink } from '@lucide/vue'
 import type { CodeDrop } from '../api'
-import { codeExpiry, codeState } from '../codes'
+import { codeExpiry, codeState, dropTitle, sourceLabel } from '../codes'
 import { stamp } from './manage'
 defineProps<{ items: CodeDrop[] }>()
 </script>
@@ -9,8 +9,9 @@ defineProps<{ items: CodeDrop[] }>()
   <div class="code-records">
     <details v-for="d in items" :key="d.id">
       <summary>
-        {{ d.version }} 版本 · {{ codeState(d, Date.now()) }} ·
-        {{ d.codes.filter((c) => !c.revoked).length }} 条
+        {{ dropTitle(d) }} · {{ sourceLabel(d) }} ·
+        {{ d.replacedBy ? '已归入前瞻' : codeState(d, Date.now()) }} ·
+        {{ d.category ? d.codes[0]?.value : d.codes.filter((c) => !c.revoked).length + ' 条' }}
       </summary>
       <p>{{ codeExpiry(d, Date.now()) }}</p>
       <p v-if="d.start">开播 {{ d.start.slice(0, 16).replace('T', ' ') }}（北京时间）</p>
@@ -28,7 +29,8 @@ defineProps<{ items: CodeDrop[] }>()
         /></a>
         <b v-else>{{ s.label }}</b>
         <small
-          >{{ s.method || '官方预告' }} · {{ s.key.startsWith('comment-') ? '回顾帖发布于 ' : ''
+          >{{ s.origin ? s.origin + ' · ' : '' }}{{ s.method || '官方预告' }} ·
+          {{ s.community ? '首次收录于 ' : s.key.startsWith('comment-') ? '回顾帖发布于 ' : ''
           }}{{ stamp(s.at, true) }}</small
         >
         <p v-if="s.evidence">{{ s.evidence }}</p>
@@ -38,7 +40,7 @@ defineProps<{ items: CodeDrop[] }>()
         >查看前台 <ExternalLink
       /></a>
     </details>
-    <small v-if="!items.length">暂未收录官方前瞻。</small>
+    <small v-if="!items.length">暂未收录兑换码。</small>
   </div>
 </template>
 <style scoped>

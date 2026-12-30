@@ -12,8 +12,8 @@
 | `GET /events` | 日程数组，支持单选 `game`、`type` 和起止日期 `from`、`to`。例如 `/api/v1/events?game=sr&type=banner&from=2027-01-01&to=2027-01-31` |
 | `GET /changes` | 最近 24 小时的公开调整，按时间倒序，最多 12 项。每项包含 `id`、`at`、`reason`、`previous` 与 `current`，后两项为变动前后的日程摘要。只提供公开日程信息 |
 | `GET /events/{id}` | `event`、公告标题 `title`、纯文本 `text` 和图片地址 `images`，无图片时可为 `null` |
-| `GET /code-drops` | 返回最近 60 天以及尚未截止的场次，可用 `game=ys`、`sr`、`zzz`、`ww` 筛选。包含 `id`、`game`、`version`、`anchor`、可选的 `start`、`end`、`conflict`、`codes`、`sources`、`revision`、`updated`、`checked`。起止采用北京时间 RFC 3339 或仅日期，其他时间为 Unix 秒 |
-| `GET /code-drops/{id}` | 单场详情。`codes[]` 保存稳定的 `id`、原样 `value`、可选的 `reward`、`released`、`revoked` 及首次发现时间 `found`。`events` 中的 `live` 及 `code` 截止节点用 `drop` 关联场次，通知链接可用 `/?event={场次 ID}` |
+| `GET /code-drops` | 返回近期记录、尚未截止的场次和常驻码，可按 `game` 筛选。前瞻沿用原格式，常驻和活动福利的 `category` 分别为 `permanent` 和 `welfare`，每条记录含一个码。来源的 `origin` 为平台，`community=true` 表示社区收录。包含 `id`、`game`、`version`、`anchor`、可选的 `start`、`end`、`conflict`、`codes`、`sources`、`revision`、`updated`、`checked`。起止采用北京时间 RFC 3339 或仅日期，其他时间为 Unix 秒 |
+| `GET /code-drops/{id}` | 单条记录详情。`codes[]` 保存稳定的 `id`、原样 `value`、可选的 `reward`、`released`、`revoked` 及首次发现时间 `found`。`events` 中的 `live` 及 `code` 截止节点用 `drop` 关联兑换码记录，活动福利截止额外包含 `codeCategory=welfare`，通知链接可用 `/?event={记录 ID}` |
 | `GET /me` | 游客得到空 `id`、`smtp` 和 VAPID 公钥 `vapid`。登录后还包含 `email`、`keys`、`prefs`、`revision`、当前设备 `push`、其他会话是否登记推送 `otherPush`、账号暂停状态 `notificationsPaused` 及已生成的 `calendar` 地址 |
 
 活动、卡池的公开日程 `title` 将可识别的公告动作与名称分开。例如「现实之上六百米 · 复刻寻访」在开始和截止节点共用同一个标题，节点状态由 `start`、`end` 决定。标题经过处理时，`sourceTitle` 保留解析时的标题供检索。详情顶层 `title` 仍为原公告标题。
@@ -53,7 +53,9 @@
 
 `PUT /me/code-marks/{码 ID}` 接受 `{"done":true}` 或 `{"done":false}`，仅修改当前账号的一条标记。`GET /me` 返回账号的 `codeMarks`，公开数据不含个人状态。
 
-游戏规则可增加 `"codes":{"mode":"first","deadline":true,"calendar":true}`。`mode` 支持 `off`、`first` 和 `each`。`deadline` 控制截止前一小时提醒，`calendar` 控制私人日历截止节点。缺省均关闭，启用任一项后允许 `types:[]`。`prefs.dropRules` 以场次 ID 为键，值与 `codes` 结构一致，最多 300 个，单场设置优先。`code` 只用于展示日程类型，不放入 `types`。
+游戏规则的 `codes`、`permanent` 和 `welfare` 分别控制前瞻、常驻和活动福利。新增两项相互独立，默认省略。常驻使用 `"permanent":{"mode":"each","deadline":false,"calendar":false}`。活动福利使用相同结构，新码提醒为 `each`，只启用截止或日历时使用 `off`。关闭全部选项时移除对应字段。各类别均统一接收官方和社区来源，没有来源偏好字段。只有前瞻接受单场覆盖和 `first`。
+
+前瞻游戏规则可增加 `"codes":{"mode":"first","deadline":true,"calendar":true}`。`mode` 支持 `off`、`first` 和 `each`。`deadline` 控制截止前一小时提醒，`calendar` 控制私人日历截止节点。缺省均关闭，启用任一项后允许 `types:[]`。`prefs.dropRules` 以场次 ID 为键，值与 `codes` 结构一致，最多 300 个，单场设置优先。`code` 只用于展示日程类型，不放入 `types`。
 
 `PUT /me/subscriptions` 整体替换当前账号的订阅偏好。先取得 `GET /me` 的 `revision`。登录后的请求可带 `X-Gentian-Account` 标明页面正在操作的账号 ID，服务端仍使用会话 Cookie 认证，账号不匹配时拒绝请求并返回 409。新账号的 `prefs` 可为空对象。保存成功直接返回新的 `revision` 和 `calendar` 地址，未生成或已撤销时地址为空字符串。可选的 `ensureCalendar: true` 会在同一条 SQL 更新中创建缺失的私人日历，保留已存在的地址。省略或传 `false` 时不改变日历地址。修订号冲突返回 409，订阅与地址均不修改，应刷新后由用户重新确认。
 
@@ -138,9 +140,9 @@
 | --- | --- |
 | `list_subscriptions` | 返回 `scopes`、`allowed`、`subscriptions`、`dropRules`、`briefing` 等 |
 | `list_schedule` | 可选 `game,kind,from,until,timezone,ending`，按本地日期左闭右开。条目有 `event,done,subscribed,actionable,sequence`，账号 `revision` 在顶层 |
-| `list_codes` | 可选 `game,drop,history,timezone`。`drops[]` 包含场次修订号、版本、来源、已发布的口令与标记、单场规则。仅已知确切截止才有 `remainingSeconds` |
+| `list_codes` | 可选 `game,category,drop,history,timezone`。`drops[]` 包含类别 `live/permanent/welfare`、修订号、版本、来源、已发布的口令与标记和生效规则。仅已知确切截止才有 `remainingSeconds` |
 | `get_briefing` | 可选 `game,date,week,timezone`。`personalized=true` 读取偏好效果，`scheduled=true` 在计划运行中应用偏好和去重，两者均不与 `date,week` 同用。任务时间保留 Unix 秒并增加本地时间，`focus` 按起始日分组 |
-| `preview_subscription` | `kind=code` 时用 `mode=first/each/off`、`deadline`、`calendar` 和可选的 `drop`。指定场次单独保存，关闭单场优先于整款游戏 |
+| `preview_subscription` | `kind=code` 时按 `category=live/permanent/welfare` 选择类别，默认前瞻。仅前瞻支持 `first` 和 `drop`。使用 `mode=first/each/off`、`deadline`、`calendar` 和可选的 `drop`。指定场次单独保存，关闭单场优先于整款游戏 |
 | `preview_briefing` | 覆盖提供的设置项。`time` 为 HH:MM，`timezone` 为 IANA 时区，`range` 可选 `24h,3d,7d,week`，非空 `sections` 整体替换，`dedupe,skipEmpty` 为布尔值 |
 | `set_completion` | `completion:write`，需要 `instance,version,done` |
 | `set_event_completion` | `events:write`，需要 `id,sequence,revision,done` |
@@ -157,10 +159,12 @@
 
 | 方法与路径 | 响应或动作 |
 | --- | --- |
-| `GET /admin/code-drops?game=ww` | 返回该游戏的 `items` 和最近 50 次修订 `history`，每条 `body` 为该版场次 JSON 字符串。`/admin/status` 的对应来源提供 `codes` 开关和调度状态。公告详情的 `codeDrops` 提供关联场次 |
+| `GET /admin/code-drops?game=ww` | 可选 `group=live` 或 `group=rewards`。返回该游戏的 `items` 和最近 50 次修订 `history`，每条 `body` 为该版场次 JSON 字符串。`/admin/status` 的对应来源提供 `codes` 和 `rewards` 的开关和调度状态。公告详情的 `codeDrops` 提供关联场次 |
+| `PUT /admin/games/{game}/rewards` | 以 `{"enabled":true}` 开关常驻码和活动福利码的自动采集，独立于前瞻采集 |
+| `POST /admin/games/{game}/rewards/sync` | 手动触发一次常驻和活动福利同步，已有任务时返回 409 |
 | `PUT /admin/games/{game}/codes` | `{"enabled":true}` 开启自动采集，`false` 暂停并保留记录 |
 | `POST /admin/games/{game}/codes/sync` | 手动触发一次后台检查，已有任务时返回 409 |
-| `GET /admin/status` | 当前 `config`，各游戏 `sources` 和采集状态，`storage` 返回存储概览，`sources[].art` 除公开字段外还有 `provider`、`release`、`checked`、`success`、`error` 和 `refreshing`，近 7 天仍可见的公告状态计数 `counts`，近 7 天请求数 `week`，今日 `calls`、`inputs`、`outputs`，原始日程总数 `events`、去重后的 `publicEvents`、其中待确认的 `pending`、并入其他日程的原始记录数 `merged`、公告数 `documents`、账号数 `users`、渠道统计 `channels`，最近 24 条公告摘要 `logs` 和 `smtp` |
+| `GET /admin/status` | 当前 `config` 含默认关闭的 `permanentAI` 和 `welfareAI`，各游戏 `sources` 和采集状态，`storage` 返回存储概览，`sources[].art` 除公开字段外还有 `provider`、`release`、`checked`、`success`、`error` 和 `refreshing`，近 7 天仍可见的公告状态计数 `counts`，近 7 天请求数 `week`，今日 `calls`、`inputs`、`outputs`，原始日程总数 `events`、去重后的 `publicEvents`、其中待确认的 `pending`、并入其他日程的原始记录数 `merged`、公告数 `documents`、账号数 `users`、渠道统计 `channels`，最近 24 条公告摘要 `logs` 和 `smtp` |
 | `GET /admin/docs` | 公告分页列表。可选 `page`、`game`、`state`、`recent=1`、`edited=1`（仅显示有修订的公告）和搜索词 `q`，匹配标题、正文或公告 ID |
 | `GET /admin/docs/{id}` | 返回 `info`、正文 `text`、原始内容 `originalTitle` 和 `original`、图片 `cover` 和 `images`、各自的原始 `events`、按原始 ID 索引的 `effective`（有复核或合并时提供实际显示结果）、分页 `logs`。日志的 `trace` 包含模型、结构化提取与复核候选、校验标志、拒绝原因、来源、用量及生效结果。`info.revision` 和 `trace.revision` 分别表示最新来源版号和该次处理的来源版号。分批识图时 `trace.reads[].page` 从 1 开始，`trace.sections` 为真时表示日历分段，否则表示原图序号。`trace.cachedPages` 列出重试复用的序号。`trace.changes` 记录日程调整原因、原时间、新时间和安排通知的人数及渠道数。排队记录的 `trace` 为 `null` |
 | `GET /admin/docs/{id}/revisions` | 按采集顺序倒序分页，每页 5 个快照。每项含 `revision`、`at`、标题、正文、保存的原始内容、图片地址和与上一版比对的 `changes` 字段，每个差异含 `field`、`before`、`after` |

@@ -15,6 +15,8 @@ import (
 )
 
 type Config struct {
+	PermanentAI  bool   `json:"permanentAI"`
+	WelfareAI    bool   `json:"welfareAI"`
 	CrossCheck   bool   `json:"crossCheck"`
 	Enabled      bool   `json:"enabled"`
 	Images       bool   `json:"images"`
@@ -269,6 +271,11 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 		id := g["id"].(string)
 		g["publicEvents"] = countsByGame[id]
 		g["art"] = art[id]
+		rewards, err := a.rewardStatus(id)
+		if internal(w, err) {
+			return
+		}
+		g["rewards"] = rewards
 		if supportsCodes(id) {
 			source, err := a.codeStatus(id)
 			if internal(w, err) {

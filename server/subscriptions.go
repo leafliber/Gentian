@@ -17,11 +17,13 @@ import (
 )
 
 type Rule struct {
-	Tasks  map[string]string `json:"tasks,omitempty"`
-	Codes  *codeRule         `json:"codes,omitempty"`
-	Types  []string          `json:"types"`
-	Before int               `json:"before"`
-	Last   int               `json:"last"`
+	Permanent *codeRule         `json:"permanent,omitempty"`
+	Welfare   *codeRule         `json:"welfare,omitempty"`
+	Tasks     map[string]string `json:"tasks,omitempty"`
+	Codes     *codeRule         `json:"codes,omitempty"`
+	Types     []string          `json:"types"`
+	Before    int               `json:"before"`
+	Last      int               `json:"last"`
 }
 type Prefs struct {
 	Routine        routineSettings     `json:"routine"`
@@ -53,7 +55,7 @@ func defaultEventRule() Rule {
 func (p Prefs) match(ev Event) (Rule, bool) {
 	rule, sub := p.Games[ev.Game]
 	if ev.Kind == "code" {
-		r := p.codePrefs(ev.Game, ev.Drop)
+		r := p.categoryPrefs(ev.Game, ev.Drop, ev.CodeCategory)
 		minutes := 0
 		if r.Deadline {
 			minutes = 60
@@ -93,7 +95,10 @@ func (p Prefs) valid() bool {
 		if g.Codes != nil && (!supportsCodes(id) || !g.Codes.valid()) {
 			return false
 		}
-		if !validTasks(g.Tasks) || findGame(id).ID == "" || (len(g.Types) == 0 && len(g.Tasks) == 0 && (g.Codes == nil || !g.Codes.any())) || len(g.Types) > 4 || !slices.Contains(startOffsets, g.Before) || !slices.Contains(endOffsets, g.Last) {
+		if !g.Permanent.validReward(permanent) || !g.Welfare.validReward(welfare) {
+			return false
+		}
+		if !validTasks(g.Tasks) || findGame(id).ID == "" || (len(g.Types) == 0 && len(g.Tasks) == 0 && !g.hasCodes()) || len(g.Types) > 4 || !slices.Contains(startOffsets, g.Before) || !slices.Contains(endOffsets, g.Last) {
 			return false
 		}
 		for _, k := range g.Types {

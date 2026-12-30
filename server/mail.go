@@ -341,7 +341,20 @@ func codesMail(d codeDrop, list []giftCode, ending bool) mailContent {
 		m.Heading = fmt.Sprintf("还有 %d 条兑换码未标记", count)
 		m.Subject = fmt.Sprintf("%s · %s 前瞻兑换码即将截止｜%d 条未标记", game, d.Version, count)
 	}
+	if d.Category != "" {
+		m.Badge = d.codeTitle()
+		m.Context = game + "  /  " + d.codeTitle()
+		if ending {
+			m.Badge += "即将截止"
+		} else {
+			m.Heading = fmt.Sprintf("新收录 %d 条兑换码", count)
+		}
+		m.Subject = game + " · " + m.Badge + "｜" + m.Heading
+		m.Note = d.sourceLabel() + " · 复制到游戏内兑换，再回来标记进度。"
+	}
 	switch {
+	case d.Category == permanent:
+		m.Intro = "长期收录，实际可用性以游戏内兑换结果为准。"
 	case d.Conflict:
 		m.Intro = "不同来源的截止时间不一致，请以游戏内公告为准。"
 	case len(d.End) == 10 && mailDate(d.End) != "":

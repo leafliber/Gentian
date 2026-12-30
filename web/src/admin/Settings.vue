@@ -14,6 +14,10 @@ import {
 
 const key = ref(''),
   clear = ref(false)
+const rewardAI = [
+  { key: 'permanentAI', name: '常驻兑换码' },
+  { key: 'welfareAI', name: '活动福利码' },
+] as const
 const draft = ref({ ...state.value!.config })
 function reset() {
   draft.value = { ...state.value!.config }
@@ -83,6 +87,16 @@ async function reload() {
               ></span
             >
             <input class="switch" type="checkbox" v-model="draft.crossCheck" />
+          </label>
+          <label class="setting" v-for="option in rewardAI" :key="option.key">
+            <span
+              >{{ option.name }} AI 补查<small
+                >仅补查官方复杂图文，共用每日额度。图片需开启识图和复核。{{
+                  draft.enabled ? '' : '当前 AI 总开关已关闭。'
+                }}</small
+              ></span
+            >
+            <input class="switch" type="checkbox" v-model="draft[option.key]" />
           </label>
           <label
             >OpenAI Responses 接口<input

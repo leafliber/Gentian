@@ -16,6 +16,8 @@ export interface Config {
   enabled: boolean
   images: boolean
   verifyImages: boolean
+  permanentAI: boolean
+  welfareAI: boolean
   crossCheck: boolean
   endpoint: string
   model: string
@@ -27,6 +29,7 @@ export interface Config {
 }
 
 export interface Source extends Game {
+  rewards?: Source['codes']
   codes?: {
     enabled: boolean
     busy: boolean

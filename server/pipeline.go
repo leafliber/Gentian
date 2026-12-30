@@ -318,7 +318,7 @@ func (a *App) listEvents(w http.ResponseWriter, r *http.Request) {
 func (a *App) detail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if strings.HasPrefix(id, "codes-") {
-		ds, e := loadDrops(a.db, "WHERE id=?", strings.TrimSuffix(id, "-live"))
+		ds, e := publicDropByID(a.db, strings.TrimSuffix(id, "-live"))
 		if internal(w, e) {
 			return
 		}
@@ -327,8 +327,13 @@ func (a *App) detail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d := ds[0].publicAt(now())
-		status, _ := a.codeStatus(d.Game)
-		d.Checked = status.Success
+		if d.Category == "" {
+			status, _ := a.codeStatus(d.Game)
+			d.Checked = status.Success
+		} else if strings.HasSuffix(id, "-live") {
+			http.NotFound(w, r)
+			return
+		}
 		ev := d.deadline()
 		if strings.HasSuffix(id, "-live") || ev.End == "" && len(d.Codes) == 0 && d.Start != "" {
 			ev = Event{ID: id, Kind: "live", Title: d.title() + "特别节目", Start: d.Start, Drop: d.ID, Game: d.Game, Method: "official", Updated: d.Updated}

@@ -132,6 +132,9 @@ func openApp(dir, origin string) (*App, error) {
 	a := &App{storage: paths, access: access, origin: origin, wake: make(chan struct{}, 1), parse: make(chan struct{}, 1), mail: sendSMTP}
 	a.syncGame = make(chan string, len(games))
 	a.codeWake = map[string]chan bool{}
+	for _, g := range games {
+		a.codeWake[rewardKey(g.ID)] = make(chan bool, 1)
+	}
 	for _, game := range codeGames {
 		a.codeWake[game] = make(chan bool, 1)
 	}
@@ -389,6 +392,9 @@ func main() {
 		workers.Go(func() { a.syncLoop(ctx) })
 		for _, game := range codeGames {
 			workers.Go(func() { a.codeLoop(ctx, game) })
+		}
+		for _, g := range games {
+			workers.Go(func() { a.rewardLoop(ctx, g.ID) })
 		}
 		workers.Go(func() { a.artLoop(ctx) })
 		// A long gallery must not stall other games or newly edited notices.

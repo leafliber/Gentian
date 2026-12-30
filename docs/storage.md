@@ -45,6 +45,7 @@
 | 公告及历史 | `docs`、`doc_revisions`、`doc_history` | `docs` 记录当前正文和任务状态，`doc_revisions` 保存各版快照及原文，`doc_history` 保存处理日志与结构化结果 |
 | 解析中间状态 | `manual_jobs`、`poster_checks`、`poster_pages` | 记录手动重排、上游图片变更校验及分批识图进度 |
 | 日历和核对 | `events`、`schedule_reviews` | 保存解析日程和交叉核对依据。对外展示时应用核对与合并 |
+| 常驻码与活动福利码 | `reward_feeds`、`code_drops`、`code_history` | 每款游戏的各来源分别记录检查进度。按游戏和原码值保存来源、类别、期限及修订历史，复用兑换标记和投递队列 |
 | 前瞻兑换码 | `code_sources`、`code_drops`、`code_history` | 保存各来源开关、检查进度、场次、官方证据和修订历史。按场次和原码值去重，空响应保留历史 |
 | 兑换标记与投递 | `code_marks`、`code_jobs`、`code_reads` | 个人标记随账号删除。新码任务与新码一起提交，投递成功或超过 1 小时清理。图文复核结果缓存约 7 天 |
 | 用户和订阅 | `accounts`、`passkeys`、`devices`、`paused_notifications` | 保存账号、订阅偏好、日历令牌、通行密钥的公开凭证和通知渠道 |

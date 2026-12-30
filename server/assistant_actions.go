@@ -120,7 +120,7 @@ func (s *assistantSession) setCodes(in codeMarksInput) (toolResult, error) {
 			return nil, err
 		}
 	}
-	return toolResult{"ids": in.IDs, "done": *in.Done, "drop": d.ID, "revision": d.Revision, "url": s.origin + "/codes", "note": "仅同步 Gentian 标记，未向游戏提交兑换。"}, nil
+	return toolResult{"ids": in.IDs, "done": *in.Done, "drop": d.ID, "revision": d.Revision, "url": s.origin + d.boardPath(), "note": "仅同步 Gentian 标记，未向游戏提交兑换。"}, nil
 }
 
 type changesSeenInput struct {

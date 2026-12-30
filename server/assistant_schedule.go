@@ -208,7 +208,7 @@ func (s *assistantSession) agenda(in scheduleInput, from, to time.Time, drops []
 		}
 		_, sub := s.prefs.match(ev)
 		if ev.Kind == "code" {
-			sub = s.prefs.codePrefs(ev.Game, ev.Drop).any()
+			sub = s.prefs.categoryPrefs(ev.Game, ev.Drop, ev.CodeCategory).any()
 		}
 		v.list = append(v.list, scheduleEntry{Edge: edge, Event: displayStamp(stamp(ev), loc), Sequence: ev.Sequence, Precision: precision, URL: s.origin + "/?event=" + ev.ID, Drop: ev.Drop, Done: s.prefs.completed(ev), Subscribed: sub, Actionable: sub && actionableEvent(ev, s.at)})
 	}

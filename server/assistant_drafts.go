@@ -13,6 +13,7 @@ import (
 // Allow one targeted edit. There is deliberately no endpoint for an assistant
 // to replace preferences, attach a destination or confirm its own proposal.
 type subscriptionEdit struct {
+	Category string `json:"category,omitempty" jsonschema:"For kind=code: live (default), permanent or welfare. Only live supports drop and first. Permanent only allows new-code reminders."`
 	Game     string `json:"game" jsonschema:"Game ID from list_subscriptions"`
 	Drop     string `json:"drop,omitempty" jsonschema:"Only for kind=code. A single broadcast ID from list_codes. Omit for the whole game."`
 	Mode     string `json:"mode,omitempty" jsonschema:"For code: first, each, or off (deadline or calendar only)"`
@@ -64,7 +65,7 @@ func (d draftBody) apply(p Prefs, reminderOverride *string) (Rule, error) {
 		rule.Types = []string{}
 	}
 	codeOptions := e.Mode != "" || e.Deadline != nil || e.Calendar != nil
-	if (e.Kind != "code" && (codeOptions || e.Drop != "")) || (!*e.Enable && codeOptions) {
+	if (e.Kind != "code" && (codeOptions || e.Drop != "" || e.Category != "")) || (!*e.Enable && codeOptions) {
 		return rule, errDraft
 	}
 	if !*e.Enable && (e.Reminder != "" || e.Before != nil || e.Last != nil) {
@@ -95,15 +96,22 @@ func (d draftBody) apply(p Prefs, reminderOverride *string) (Rule, error) {
 	} else if e.Reminder != "" {
 		return rule, errDraft
 	} else if e.Kind == "code" {
-		if !supportsCodes(e.Game) || e.Before != nil || e.Last != nil {
+		category := e.Category
+		if category == "live" {
+			category = ""
+		}
+		if category == "" && !supportsCodes(e.Game) || category != "" && ((category != permanent && category != welfare) || e.Drop != "") || e.Before != nil || e.Last != nil {
 			return rule, errDraft
 		}
-		r := p.codePrefs(e.Game, e.Drop)
+		r := p.categoryPrefs(e.Game, e.Drop, category)
 		if !*e.Enable {
 			r = codeRule{Mode: "off"}
 		} else {
 			if !r.any() && !codeOptions {
 				r.Mode = "first"
+				if category != "" {
+					r.Mode = "each"
+				}
 			}
 			if e.Mode != "" {
 				r.Mode = e.Mode
@@ -128,9 +136,17 @@ func (d draftBody) apply(p Prefs, reminderOverride *string) (Rule, error) {
 			}
 			return Rule{Types: []string{}, Codes: &r}, nil
 		}
-		rule.Codes = nil
+		var next *codeRule
 		if r.any() {
-			rule.Codes = &r
+			next = &r
+		}
+		switch category {
+		case permanent:
+			rule.Permanent = next
+		case welfare:
+			rule.Welfare = next
+		default:
+			rule.Codes = next
 		}
 	} else {
 		if !validKind(e.Kind) {
@@ -150,7 +166,7 @@ func (d draftBody) apply(p Prefs, reminderOverride *string) (Rule, error) {
 			}
 		}
 	}
-	if len(rule.Tasks) == 0 && len(rule.Types) == 0 && rule.Codes == nil {
+	if len(rule.Tasks) == 0 && len(rule.Types) == 0 && !rule.hasCodes() {
 		delete(p.Games, e.Game)
 	} else {
 		if p.Games == nil {
@@ -175,6 +191,9 @@ func (s *assistantSession) preview(in subscriptionEdit) (map[string]any, error) 
 		drop, err := currentDrop(s.tx, in.Drop, in.Game, s.at.Unix())
 		if err != nil {
 			return nil, err
+		}
+		if drop.Category != "" {
+			return nil, errDraft
 		}
 		body.Drop = &draftDrop{drop.Revision, drop.Version, drop.Start, drop.End}
 		if s.prefs.DropRules == nil {

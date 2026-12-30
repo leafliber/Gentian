@@ -88,10 +88,10 @@ func (a *App) mcpHandler() http.Handler {
 	assistantTool(a, server, "list_schedule", "读取已授权游戏的日程，包含待确认和取消项。from 含当天，until 不含当天。", true, (*assistantSession).schedule)
 	assistantTool(a, server, "preview_subscription", "调整任务、活动、整款游戏或单场前瞻发码。只生成一次性预览，需用户在 Gentian 网页确认。不能代为确认。", false, (*assistantSession).preview)
 	assistantTool(a, server, "set_completion", "仅应用户明确请求完成或撤销指定本期任务，用清单中的 instance ID、version 和目标 done。", false, (*assistantSession).setCompletion)
-	assistantTool(a, server, "list_codes", "查询已授权游戏的前瞻场次、口令、兑换标记、奖励、来源、截止和生效提醒规则。", true, (*assistantSession).listCodes)
+	assistantTool(a, server, "list_codes", "查询已授权游戏的前瞻码、常驻码、活动福利码、兑换标记、奖励、来源、截止和生效提醒规则。", true, (*assistantSession).listCodes)
 	assistantTool(a, server, "preview_briefing", "预览个人简报偏好变更，必须由用户在网页确认。不会创建定时任务。", false, (*assistantSession).previewBriefing)
 	assistantTool(a, server, "set_event_completion", "仅应明确请求标记或撤销已订阅的进行中活动。使用最新日程的 id、sequence 和账号 revision。", false, (*assistantSession).setEvent)
-	assistantTool(a, server, "set_code_marks", "仅应明确请求批量标记同一场口令或撤销，不代为兑换。使用 list_codes 的场次 drop、revision 和口令 ids。", false, (*assistantSession).setCodes)
+	assistantTool(a, server, "set_code_marks", "仅应明确请求批量标记同一条记录的口令或撤销，不代为兑换。使用 list_codes 的记录 drop、revision 和口令 ids。", false, (*assistantSession).setCodes)
 	assistantTool(a, server, "set_changes_seen", "仅应明确请求按简报中确切的变动 ids 标为已读，不能代替用户确认其他变动。", false, (*assistantSession).setSeen)
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }

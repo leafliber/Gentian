@@ -281,25 +281,12 @@ func (f *codeFetch) hoyo(ctx context.Context, ch hoyoChannel) {
 		}
 		addLiveID(&acts, strings.ReplaceAll(string(nav.Carousels), `\u0026`, "&"))
 	}
-	var list struct {
-		List []struct {
-			Post struct {
-				UID        json.RawMessage
-				Game       json.RawMessage `json:"game_id"`
-				ID         json.RawMessage `json:"post_id"`
-				Subject    string
-				Structured string          `json:"structured_content"`
-				Created    json.RawMessage `json:"created_at"`
-			}
-		}
-	}
-	if e := f.request(ctx, "https://bbs-api.miyoushe.com/post/wapi/userPost?uid="+ch.uid+"&size=50", map[string]string{"Referer": "https://www.miyoushe.com/"}, nil, &list); e != nil {
+	list, e := f.hoyoPosts(ctx, ch)
+	if e != nil {
 		f.issue("米游社动态" + e.Error())
-	} else if len(list.List) == 0 {
-		f.issue("米游社动态为空")
 	} else {
 		f.successes++
-		for _, v := range list.List {
+		for _, v := range list {
 			p := v.Post
 			id, at := jsonString(p.ID), jsonSeconds(p.Created)
 			if jsonString(p.UID) != ch.uid || jsonString(p.Game) != ch.gids || !numericID(id) || at < f.at-60*daySeconds || at > f.at+300 || !codeContext.MatchString(p.Subject) {
@@ -436,4 +423,26 @@ func (f *codeFetch) live(ctx context.Context, ch hoyoChannel, id string) {
 		o.Codes = append(o.Codes, giftCode{Value: value, Reward: cut(plain(v.Title), 120), Released: released})
 	}
 	f.entries = append(f.entries, o)
+}
+
+type hoyoPost struct {
+	Post struct {
+		UID        json.RawMessage
+		Game       json.RawMessage `json:"game_id"`
+		ID         json.RawMessage `json:"post_id"`
+		Subject    string
+		Structured string          `json:"structured_content"`
+		Created    json.RawMessage `json:"created_at"`
+	}
+}
+
+func (f *codeFetch) hoyoPosts(ctx context.Context, ch hoyoChannel) ([]hoyoPost, error) {
+	var list struct{ List []hoyoPost }
+	if e := f.request(ctx, "https://bbs-api.miyoushe.com/post/wapi/userPost?uid="+ch.uid+"&size=50", map[string]string{"Referer": "https://www.miyoushe.com/"}, nil, &list); e != nil {
+		return nil, e
+	}
+	if len(list.List) == 0 {
+		return nil, errors.New("为空")
+	}
+	return list.List, nil
 }

@@ -20,6 +20,10 @@ type giftCode struct {
 	Revoked  bool   `json:"revoked,omitempty"`
 }
 type codeSource struct {
+	Origin    string   `json:"origin,omitempty"`
+	Community bool     `json:"community,omitempty"`
+	Category  string   `json:"category,omitempty"`
+	Reward    string   `json:"reward,omitempty"`
 	Key       string   `json:"key"`
 	Room      string   `json:"room,omitempty"`
 	URL       string   `json:"url,omitempty"`
@@ -33,18 +37,20 @@ type codeSource struct {
 	Values    []string `json:"values,omitempty"`
 }
 type codeDrop struct {
-	ID       string       `json:"id"`
-	Game     string       `json:"game"`
-	Version  string       `json:"version"`
-	Start    string       `json:"start,omitempty"`
-	End      string       `json:"end,omitempty"`
-	Anchor   int64        `json:"anchor"`
-	Revision int          `json:"revision"`
-	Updated  int64        `json:"updated"`
-	Checked  int64        `json:"checked,omitempty"`
-	Conflict bool         `json:"conflict,omitempty"`
-	Sources  []codeSource `json:"sources"`
-	Codes    []giftCode   `json:"codes"`
+	ReplacedBy string       `json:"replacedBy,omitempty"`
+	Category   string       `json:"category,omitempty"`
+	ID         string       `json:"id"`
+	Game       string       `json:"game"`
+	Version    string       `json:"version"`
+	Start      string       `json:"start,omitempty"`
+	End        string       `json:"end,omitempty"`
+	Anchor     int64        `json:"anchor"`
+	Revision   int          `json:"revision"`
+	Updated    int64        `json:"updated"`
+	Checked    int64        `json:"checked,omitempty"`
+	Conflict   bool         `json:"conflict,omitempty"`
+	Sources    []codeSource `json:"sources"`
+	Codes      []giftCode   `json:"codes"`
 }
 type codeObservation struct {
 	codeSource
@@ -64,13 +70,70 @@ func codeVersion(title string) string {
 	return ""
 }
 func (d codeDrop) title() string { return d.Version + " 版本前瞻" }
+
+const (
+	permanent = "permanent"
+	welfare   = "welfare"
+)
+
+func (d codeDrop) categoryName() string {
+	if d.Category == "" {
+		return "live"
+	}
+	return d.Category
+}
+func (d codeDrop) boardPath() string {
+	if d.Category == "" {
+		return "/codes"
+	}
+	return "/codes?category=" + d.Category
+}
+func (d codeDrop) codeTitle() string {
+	switch d.Category {
+	case permanent:
+		return "常驻兑换码"
+	case welfare:
+		return "活动福利码"
+	default:
+		return d.title() + "兑换码"
+	}
+}
+func (d codeDrop) sourceLabel() string {
+	if d.Category == "" {
+		return "官方来源"
+	}
+	var community, official bool
+	for _, s := range d.Sources {
+		if s.Community {
+			community = true
+		} else {
+			official = true
+		}
+	}
+	if community && official {
+		return "官方与社区"
+	}
+	if community {
+		return "社区整理"
+	}
+	return "官方发布"
+}
 func (d codeDrop) active(at int64) bool {
+	if d.ReplacedBy != "" {
+		return false
+	}
 	if d.End != "" {
 		if len(d.End) == 10 {
 			return time.Unix(at, 0).In(cn).Format(time.DateOnly) <= d.End
 		}
 		t, e := time.Parse(time.RFC3339, d.End)
 		return e == nil && at < t.Unix()
+	}
+	if d.Category == permanent {
+		return true
+	}
+	if d.Category == welfare {
+		return at < max(d.Checked, d.Anchor)+30*daySeconds
 	}
 	return at < d.Anchor+3*daySeconds
 }
@@ -111,8 +174,14 @@ func (d codeDrop) publicAt(at int64) codeDrop {
 	}
 	return d
 }
+func publicDropByID(q queryer, id string) ([]codeDrop, error) {
+	return loadDrops(q, `WHERE id=(SELECT coalesce(json_extract(body,'$.replacedBy'),id) FROM code_drops WHERE id=?)`, id)
+}
 func recentDrops(q queryer, at int64) ([]codeDrop, error) {
-	list, err := loadDrops(q, "WHERE anchor>=? OR json_extract(body,'$.end')>=?", at-60*daySeconds, time.Unix(at, 0).In(cn).Format(time.DateOnly))
+	list, err := loadDrops(q, `WHERE json_extract(body,'$.replacedBy') IS NULL AND
+        (anchor>=? OR json_extract(body,'$.end')>=? OR json_extract(body,'$.category')='permanent'
+        OR (json_extract(body,'$.checked')>=? AND json_extract(body,'$.end') IS NULL))`,
+		at-60*daySeconds, sourceDate(at), at-60*daySeconds)
 	for i, d := range list {
 		list[i] = d.publicAt(at)
 	}
@@ -237,7 +306,7 @@ func (a *App) saveObservations(game string, obs []codeObservation, at int64) (in
 		return 0, 0, e
 	}
 	defer t.Rollback()
-	drops, e := loadDrops(t, "WHERE game=?", game)
+	drops, e := loadDrops(t, "WHERE game=? AND json_extract(body,'$.category') IS NULL", game)
 	if e != nil {
 		return 0, 0, e
 	}
@@ -272,18 +341,30 @@ func (a *App) saveObservations(game string, obs []codeObservation, at int64) (in
 		if pack(prev) == pack(d) {
 			continue
 		}
-		d.Revision++
-		d.Updated = at
-		if _, e = t.Exec(`INSERT INTO code_drops VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET anchor=excluded.anchor,body=excluded.body`, d.ID, d.Game, d.Anchor, pack(d)); e != nil {
-			return 0, 0, e
-		}
 		fresh := d.Codes[len(prev.Codes):]
+		// If a community list was quicker than the broadcaster, keep the
+		// original gift ID (including browser marks) and retire the duplicate.
+		for i := range fresh {
+			old, err := loadDrops(t, "WHERE id=?", rewardID(game, fresh[i].Value))
+			if err != nil {
+				return 0, 0, err
+			}
+			if len(old) == 1 && old[0].ReplacedBy == "" {
+				previous := old[0]
+				fresh[i].ID = previous.Codes[0].ID
+				fresh[i].Found = previous.Codes[0].Found
+				previous.ReplacedBy = d.ID
+				if e = writeDrop(t, &previous, at, "已归入"+d.codeTitle()); e != nil {
+					return 0, 0, e
+				}
+			}
+		}
 		added += len(fresh)
 		note := fmt.Sprintf("新增 %d 条，已有 %d 条", len(fresh), len(prev.Codes))
 		if d.Conflict {
 			note += " · 截止时间冲突，暂停截止提醒"
 		}
-		if _, e = t.Exec("INSERT INTO code_history(campaign,at,revision,note,body) VALUES(?,?,?,?,?)", d.ID, at, d.Revision, note, pack(d)); e != nil {
+		if e = writeDrop(t, &d, at, note); e != nil {
 			return 0, 0, e
 		}
 		if len(fresh) > 0 && d.available(at) {
@@ -295,7 +376,7 @@ func (a *App) saveObservations(game string, obs []codeObservation, at int64) (in
 	return added, ambiguous, t.Commit()
 }
 func (d codeDrop) matches(ev Event) bool {
-	if d.Game != ev.Game || ev.Kind != "live" {
+	if d.Category != "" || d.Game != ev.Game || ev.Kind != "live" {
 		return false
 	}
 	if d.hasSource("event-" + ev.ID) {
@@ -305,8 +386,16 @@ func (d codeDrop) matches(ev Event) bool {
 	return d.Start != "" && d.Start == ev.Start && (v == "" || v == d.Version)
 }
 func (d codeDrop) deadline() Event {
-	return Event{ID: d.ID, Drop: d.ID, Game: d.Game, Title: d.title() + "兑换码", Kind: "code", Method: "official", End: d.End,
-		Updated: d.Updated, Sequence: d.Revision, Summary: "打开场次查看兑换码、奖励和最新状态。", Cancelled: len(d.Codes) > 0 && !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return !c.Revoked })}
+	method := "official"
+	summary := "打开场次查看兑换码、奖励和最新状态。"
+	if d.Category != "" {
+		summary = d.sourceLabel() + " · 打开查看兑换码、奖励和最新状态。"
+		if d.sourceLabel() == "社区整理" {
+			method = "community"
+		}
+	}
+	return Event{ID: d.ID, Drop: d.ID, Game: d.Game, Title: d.codeTitle(), CodeCategory: d.Category, Kind: "code", Method: method, End: d.End,
+		Updated: d.Updated, Sequence: d.Revision, Summary: summary, Cancelled: len(d.Codes) > 0 && !slices.ContainsFunc(d.Codes, func(c giftCode) bool { return !c.Revoked })}
 }
 func projectDrops(events []Event, drops []codeDrop) []Event {
 	for _, d := range drops {

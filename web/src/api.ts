@@ -65,6 +65,7 @@ export interface Item {
   id: string
   game: string
   kind: Kind
+  codeCategory?: RewardCategory
   title: string
   start: string
   end: string
@@ -119,6 +120,8 @@ export interface Task {
 export interface Rule {
   tasks?: Record<string, string>
   codes?: CodeRule
+  permanent?: CodeRule
+  welfare?: CodeRule
   types: Kind[]
   before: number
   last: number
@@ -151,6 +154,8 @@ export interface User {
   prefs: Prefs
   revision: number
 }
+export type RewardCategory = 'permanent' | 'welfare'
+export type CodeCategory = 'live' | RewardCategory
 export interface CodeRule {
   mode: 'off' | 'first' | 'each'
   deadline: boolean
@@ -165,6 +170,8 @@ export interface GiftCode {
   revoked?: boolean
 }
 export interface CodeDrop {
+  replacedBy?: string
+  category?: RewardCategory
   id: string
   game: string
   version: string
@@ -177,6 +184,8 @@ export interface CodeDrop {
   revision: number
   codes: GiftCode[]
   sources: {
+    community?: boolean
+    origin?: string
     key: string
     label: string
     url?: string

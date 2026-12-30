@@ -8,8 +8,9 @@ import (
 )
 
 type codesInput struct {
+	Category string `json:"category,omitempty" jsonschema:"Filter by live, permanent or welfare. Omit for all."`
 	Game     string `json:"game,omitempty"`
-	Drop     string `json:"drop,omitempty" jsonschema:"Optional single broadcast ID"`
+	Drop     string `json:"drop,omitempty" jsonschema:"Optional single code drop ID"`
 	Timezone string `json:"timezone,omitempty" jsonschema:"IANA time zone"`
 	History  bool   `json:"history,omitempty" jsonschema:"Include expired, withdrawn and unknown history"`
 }
@@ -49,7 +50,7 @@ func dropStatus(d codeDrop, at int64) string {
 }
 func (s *assistantSession) listCodes(in codesInput) (toolResult, error) {
 	loc := s.zone(in.Timezone)
-	if loc == nil || in.Game != "" && (!s.allowed(in.Game) || !supportsCodes(in.Game)) {
+	if loc == nil || !slices.Contains([]string{"", "live", permanent, welfare}, in.Category) || in.Game != "" && (!s.allowed(in.Game) || findGame(in.Game).ID == "") {
 		return nil, errQuery
 	}
 	drops, err := recentDrops(s.tx, s.at.Unix())
@@ -78,7 +79,7 @@ func (s *assistantSession) codes(drops []codeDrop, in codesInput, loc *time.Loca
 	}
 	slices.SortStableFunc(sorted, func(a, b codeDrop) int { return int(expiry(a) - expiry(b)) })
 	for _, d := range sorted {
-		if !s.allowed(d.Game) || in.Game != "" && in.Game != d.Game || in.Drop != "" && in.Drop != d.ID {
+		if in.Category != "" && in.Category != d.categoryName() || !s.allowed(d.Game) || in.Game != "" && in.Game != d.Game || in.Drop != "" && in.Drop != d.ID {
 			continue
 		}
 		sub := s.followsDrop(d)
@@ -87,15 +88,17 @@ func (s *assistantSession) codes(drops []codeDrop, in codesInput, loc *time.Loca
 		}
 		sources := []toolResult{}
 		for _, src := range d.Sources {
-			if !src.Withdrawn && strings.HasPrefix(src.URL, "https://") {
-				sources = append(sources, toolResult{"label": src.Label, "url": src.URL})
+			if !src.Withdrawn && (strings.HasPrefix(src.URL, "https://") || src.URL == "" && src.Origin != "") {
+				sources = append(sources, toolResult{"label": src.Label, "url": src.URL, "community": src.Community, "origin": src.Origin})
 			}
 		}
 		status := dropStatus(d, at)
-		view := toolResult{"game": d.Game, "drop": d.ID, "version": d.Version, "revision": d.Revision, "status": status, "start": localStamp(d.Start, loc), "sources": sources, "url": s.origin + "/codes", "end": ""}
+		view := toolResult{"game": d.Game, "drop": d.ID, "version": d.Version, "category": d.categoryName(), "source": d.sourceLabel(), "revision": d.Revision, "status": status, "start": localStamp(d.Start, loc), "sources": sources, "url": s.origin + d.boardPath(), "end": ""}
 		switch {
 		case d.Conflict:
 			view["precision"] = "冲突"
+		case d.Category == permanent:
+			view["precision"] = "长期收录"
 		case d.End == "":
 			view["precision"] = "未公布"
 		case len(d.End) == 10:
@@ -123,7 +126,7 @@ func (s *assistantSession) codes(drops []codeDrop, in codesInput, loc *time.Loca
 		}
 		_, override := s.prefs.DropRules[d.ID]
 		view["codes"] = gifts
-		view["rule"] = s.prefs.codePrefs(d.Game, d.ID)
+		view["rule"] = s.prefs.dropPrefs(d)
 		view["override"] = override
 		view["subscribed"] = sub
 		view["canMark"] = sub && status == "已公布" && s.can(codeScope)

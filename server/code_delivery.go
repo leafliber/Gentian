@@ -29,6 +29,34 @@ func (p Prefs) codePrefs(game, drop string) codeRule {
 	}
 	return codeRule{Mode: "off"}
 }
+func (r *codeRule) validReward(category string) bool {
+	if r == nil {
+		return true
+	}
+	if !r.any() || !r.valid() || r.Mode == "first" {
+		return false
+	}
+	return category == welfare || (!r.Deadline && !r.Calendar)
+}
+func (r Rule) hasCodes() bool {
+	return r.Codes != nil && r.Codes.any() || r.Permanent != nil && r.Permanent.any() || r.Welfare != nil && r.Welfare.any()
+}
+func (p Prefs) categoryPrefs(game, drop, category string) codeRule {
+	var r *codeRule
+	switch category {
+	case "":
+		return p.codePrefs(game, drop)
+	case permanent:
+		r = p.Games[game].Permanent
+	case welfare:
+		r = p.Games[game].Welfare
+	}
+	if r != nil {
+		return *r
+	}
+	return codeRule{Mode: "off"}
+}
+func (p Prefs) dropPrefs(d codeDrop) codeRule { return p.categoryPrefs(d.Game, d.ID, d.Category) }
 func (a *App) codeMarks(uid string) (map[string]bool, error) {
 	return readCodeMarks(a.db, uid)
 }
@@ -74,7 +102,7 @@ func queueCodes(t *sql.Tx, d codeDrop, fresh []giftCode, first bool, at int64) e
 		return e
 	}
 	for _, dest := range all {
-		r := dest.prefs.codePrefs(d.Game, d.ID)
+		r := dest.prefs.dropPrefs(d)
 		if r.Mode != "each" && !(first && r.Mode == "first") {
 			continue
 		}
@@ -164,19 +192,30 @@ func (a *App) dispatchCodes(ctx context.Context, all []target, at int64) {
 	if e != nil {
 		return
 	}
+	deadlines := map[[2]string]bool{}
 	for _, d := range drops {
 		end, e := time.Parse(time.RFC3339, d.End)
 		if e != nil || !d.available(at) || end.Unix()-at > 3600 {
 			continue
 		}
+		if d.Category == welfare {
+			group := [2]string{d.Game, d.End}
+			if deadlines[group] {
+				continue
+			}
+			deadlines[group] = true
+		}
 		for _, dest := range all {
 			if ctx.Err() != nil {
 				return
 			}
-			if !dest.prefs.codePrefs(d.Game, d.ID).Deadline {
+			if !dest.prefs.dropPrefs(d).Deadline {
 				continue
 			}
 			key := digest(pack([]string{"code-end", d.ID, d.End, dest.uid, dest.id}))
+			if d.Category == welfare {
+				key = digest(pack([]string{"welfare-end", d.Game, d.End, dest.uid, dest.id}))
+			}
 			a.sendCodes(ctx, dest, codeJob{key: key, drop: d.ID}, at)
 		}
 	}
@@ -189,11 +228,18 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 		return
 	}
 	drops, e := loadDrops(a.db, "WHERE id=?", j.drop)
-	if e != nil || len(drops) != 1 || !drops[0].available(at) {
+	if e != nil || len(drops) != 1 {
 		return
 	}
 	d := drops[0]
-	rule := p.codePrefs(d.Game, d.ID)
+	if d.Category != "" {
+		a.sendRewardBatch(ctx, t, j, p, d, at)
+		return
+	}
+	if !d.available(at) {
+		return
+	}
+	rule := p.dropPrefs(d)
 	ending := len(j.ids) == 0
 	if ending {
 		end, e := time.Parse(time.RFC3339, d.End)
@@ -217,13 +263,150 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 	if len(list) == 0 {
 		return
 	}
-	title := findGame(d.Game).Name + " · " + d.title() + "兑换码"
+	title := findGame(d.Game).Name + " · " + d.codeTitle()
 	body := fmt.Sprintf("新公布 %d 条兑换码，打开查看并复制。", len(list))
+
 	if ending {
 		body = fmt.Sprintf("还有 %d 条未标记，%s 截止（北京时间）。", len(list), strings.Replace(d.End[:16], "T", " ", 1))
 	}
 	a.deliver(ctx, t, j.key, notification{
 		path: eventPath(d.ID), title: title, body: body,
 		email: func() mailContent { return codesMail(d, list, ending) },
+	})
+}
+
+// Batch both origins together. The job references a real drop for its game,
+// while its payload contains the stable gift IDs, rechecked at delivery.
+func queueRewards(t *sql.Tx, fresh []codeDrop, at int64) error {
+	if len(fresh) == 0 {
+		return nil
+	}
+	all, e := targets(t)
+	if e != nil {
+		return e
+	}
+	slices.SortFunc(fresh, func(a, b codeDrop) int { return strings.Compare(a.ID, b.ID) })
+	game := fresh[0].Game
+	for _, category := range []string{permanent, welfare} {
+		var ids []string
+		var first string
+		for _, d := range fresh {
+			if d.Category == category {
+				if first == "" {
+					first = d.ID
+				}
+				ids = append(ids, d.Codes[0].ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		for _, dest := range all {
+			if dest.prefs.categoryPrefs(game, "", category).Mode != "each" {
+				continue
+			}
+			// Independent feed schedules can finish seconds apart. Coalesce
+			// updates in the same one-minute window, even across sync runs.
+			var pending, raw string
+			e = t.QueryRow(`SELECT j.id,j.codes FROM code_jobs j JOIN code_drops d ON j.campaign=d.id
+                WHERE j.uid=? AND j.channel=? AND d.game=? AND j.id GLOB ? AND j.ready>? ORDER BY j.ready LIMIT 1`, dest.uid, dest.id, game, category+"-*", at).Scan(&pending, &raw)
+			if e == nil {
+				var previous []string
+				if e = json.Unmarshal([]byte(raw), &previous); e != nil {
+					return e
+				}
+				if _, e = t.Exec("UPDATE code_jobs SET codes=? WHERE id=?", pack(append(previous, ids...)), pending); e != nil {
+					return e
+				}
+				continue
+			}
+			if e != sql.ErrNoRows {
+				return e
+			}
+			key := category + "-" + digest(pack([]any{game, dest.uid, dest.id, ids}))
+			if _, e = t.Exec("INSERT OR IGNORE INTO code_jobs VALUES(?,?,?,?,?,?,?)", key, dest.uid, dest.id, first, at+60, false, pack(ids)); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs, anchor codeDrop, at int64) {
+	game := anchor.Game
+	ending := len(j.ids) == 0
+	var drops []codeDrop
+	var e error
+	if ending {
+		end, err := time.Parse(time.RFC3339, anchor.End)
+		if err != nil || end.Unix()-at > 3600 || anchor.Category != welfare || !p.dropPrefs(anchor).Deadline || j.key != digest(pack([]string{"welfare-end", game, anchor.End, t.uid, t.id})) {
+			return
+		}
+		drops, e = loadDrops(a.db, `WHERE game=? AND json_extract(body,'$.category')=? AND json_extract(body,'$.end')=?`, game, welfare, anchor.End)
+	} else {
+		category, _, _ := strings.Cut(j.key, "-")
+		if category != permanent && category != welfare || p.categoryPrefs(game, "", category).Mode != "each" {
+			return
+		}
+		drops, e = loadDrops(a.db, `WHERE game=? AND json_extract(body,'$.category')=? AND json_extract(body,'$.codes[0].id') IN (SELECT value FROM json_each(?))`, game, category, pack(j.ids))
+	}
+	if e != nil {
+		return
+	}
+	marks, e := a.codeMarks(t.uid)
+	if e != nil {
+		return
+	}
+	var list []giftCode
+	var sources []codeSource
+	var first codeDrop
+	for _, d := range drops {
+		if d.Conflict || !d.available(at) || marks[d.Codes[0].ID] {
+			continue
+		}
+		if len(list) == 0 {
+			first = d
+		}
+		c := d.Codes[0]
+		label := d.sourceLabel()
+		var origins []string
+		for _, src := range d.Sources {
+			if src.Origin != "" && !slices.Contains(origins, src.Origin) {
+				origins = append(origins, src.Origin)
+			}
+		}
+		if len(origins) > 0 {
+			label += " · " + strings.Join(origins, "、")
+		}
+		c.Reward = strings.TrimSuffix(label+" · "+c.Reward, " · ")
+		list = append(list, c)
+		sources = append(sources, d.Sources...)
+	}
+	if len(list) == 0 {
+		return
+	}
+	path := eventPath(first.ID)
+	if len(list) > 1 {
+		path = first.boardPath()
+		if !ending {
+			first.End = ""
+		}
+		first.Sources = sources
+	}
+	message := fmt.Sprintf("%s · 新收录 %d 条，打开查看并复制。", first.sourceLabel(), len(list))
+	if ending {
+		message = fmt.Sprintf("%s · 还有 %d 条未标记，%s 截止（北京时间）。", first.sourceLabel(), len(list), strings.Replace(first.End[:16], "T", " ", 1))
+	}
+	a.deliver(ctx, t, j.key, notification{
+		path: path, title: findGame(game).Name + " · " + first.codeTitle(),
+		body: message,
+		email: func() mailContent {
+			m := codesMail(first, list, ending)
+			if len(list) > 1 && !ending && first.Category == welfare {
+				m.Intro = "每条兑换码的期限和来源可在兑换码页查看。"
+				m.Preview = m.Intro
+			}
+			return m
+		},
 	})
 }

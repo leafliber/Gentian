@@ -14,7 +14,7 @@ import {
 } from '@lucide/vue'
 import { choicesFor } from '../store'
 import { labels } from '../api'
-import { codeSummary } from '../codes'
+import { gameCodeSummary } from '../codes'
 import {
   useResource,
   status,
@@ -252,7 +252,7 @@ const minutes = (m: number) =>
                 <b>{{ gameName(String(id)) }}</b><template v-if="rule.types.length">
                   · {{ rule.types.map((k) => labels[k]).join('、') }}</template
                 >
-                <small v-if="rule.codes">前瞻兑换码 · {{ codeSummary(rule.codes) }}</small>
+                <small v-if="gameCodeSummary(rule)">{{ gameCodeSummary(rule) }}</small>
                 <small v-if="rule.types.length"
                   >开始提醒{{ minutes(rule.before) }} · 截止提醒{{ minutes(rule.last) }}</small
                 >
