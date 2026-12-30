@@ -30,7 +30,7 @@ export function setTasks(p: Prefs, game: string, selection: Record<string, strin
   const r = p.games[game] ?? emptyGameRule()
   if (Object.keys(selection).length) r.tasks = { ...selection }
   else delete r.tasks
-  if (!r.tasks && !r.types.length && !r.codes) delete p.games[game]
+  if (!r.tasks && !r.types.length && !r.codes && !r.permanent && !r.welfare) delete p.games[game]
   else p.games[game] = r
 }
 export function taskName(key: string) {

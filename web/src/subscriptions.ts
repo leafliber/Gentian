@@ -1,5 +1,5 @@
 import { dateOnly, localDay, type CodeDrop, type Item, type Prefs, type Rule, type User } from './api.ts'
-import { emptyCodes, hasCodeRule } from './codes.ts'
+import { codeNames, categories, codeField, emptyCodes, eventCodeRule, hasCodeRule } from './codes.ts'
 import { dayHeading, follows, hasCompletion } from './personal.ts'
 
 // Also used for a single event when there is no game-level subscription.
@@ -57,7 +57,7 @@ export function reminderPlan(
   const off = (reason: string) => ({ at: 0, reason })
   if (e.cancelled || e.tentative || !follows(e, p)) return off('暂无提醒')
   if (e.kind === 'code') {
-    const code = p.dropRules?.[e.drop || e.id] ?? p.games[e.game]?.codes
+    const code = eventCodeRule(e, p)
     if (!code?.deadline) return off(code?.mode !== 'off' ? '新码公布时提醒' : '仅同步兑换截止')
     if (!drop || drop.conflict || !drop.end) return off('截止时间待确认')
     if (drop.end.length === 10) return off('仅公布日期')
@@ -103,12 +103,15 @@ export function mergeGame(base: Rule, draft: Rule, latest: Rule) {
     const clock = merge(base.tasks?.[key], draft.tasks?.[key], latest.tasks?.[key], '周期任务')
     if (clock !== undefined) (rule.tasks ??= {})[key] = clock
   }
-  const [a, b, c] = [base, draft, latest].map((r) => r.codes ?? emptyCodes())
-  const codes = {
-    mode: merge(a.mode, b.mode, c.mode, '新码提醒'),
-    deadline: merge(a.deadline, b.deadline, c.deadline, '兑换截止'),
-    calendar: merge(a.calendar, b.calendar, c.calendar, '兑换码日历'),
+  for (const kind of categories) {
+    const key = codeField(kind)
+    const [a, b, c] = [base, draft, latest].map((r) => r[key] ?? emptyCodes())
+    const codes = {
+      mode: merge(a.mode, b.mode, c.mode, codeNames[kind] + '新码提醒'),
+      deadline: merge(a.deadline, b.deadline, c.deadline, '兑换截止'),
+      calendar: merge(a.calendar, b.calendar, c.calendar, '兑换码日历'),
+    }
+    if (hasCodeRule(codes)) rule[key] = codes
   }
-  if (hasCodeRule(codes)) rule.codes = codes
   return { rule, conflicts: [...new Set(conflicts)] }
 }

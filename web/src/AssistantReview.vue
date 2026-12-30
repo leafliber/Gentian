@@ -10,6 +10,7 @@ import {
   type Cycle,
   type Rule,
   type Routine,
+  type CodeCategory,
   type CodeRule,
 } from './api'
 import {
@@ -30,7 +31,7 @@ import { cycleReset, reminderText } from './tasks'
 import TaskClock from './TaskClock.vue'
 import { permissions, describeBriefing, type BriefingSettings } from './assistant'
 import CodeOptions from './CodeOptions.vue'
-import { codeSummary, hasCodeRule } from './codes'
+import { codeNames, codeSummary, gameCodeRule, hasCodeRule } from './codes'
 interface Consent {
   writes: string[]
   request: string
@@ -53,7 +54,7 @@ interface Draft {
   routine: Routine
   before: Rule
   after: Rule
-  edit: { game: string; task?: string; kind?: Kind; enable: boolean }
+  edit: { game: string; task?: string; kind?: Kind; category?: CodeCategory; enable: boolean }
 }
 const approval = page.value === '/oauth/authorize'
 const draftPath =
@@ -102,7 +103,12 @@ function describe(d: Draft, r: Rule, after = false) {
             d.routine,
           )
   if (d.edit.kind === 'code')
-    return codeSummary(after && codes.value ? codes.value : r.codes) || '未订阅'
+    return (
+      codeSummary(
+        after && codes.value ? codes.value : gameCodeRule(r, d.edit.category),
+        d.edit.category,
+      ) || '未订阅'
+    )
   return r.types?.includes(d.edit.kind!)
     ? '已订阅 · ' +
         [r.before ? '开始前 ' + r.before + ' 分钟' : '', r.last ? '结束前 ' + r.last + ' 分钟' : '']
@@ -124,7 +130,8 @@ onMounted(async () => {
         return
       }
       draft.value = d
-      if (d.edit.kind === 'code' && d.edit.enable && d.after.codes) codes.value = { ...d.after.codes }
+      const rule = gameCodeRule(d.after, d.edit.category)
+      if (d.edit.kind === 'code' && d.edit.enable && rule) codes.value = { ...rule }
       reminder.value = d.after.tasks?.[d.cycle?.id ?? ''] || ''
     }
   } catch (e) {
@@ -226,16 +233,27 @@ function decide(approve: boolean) {
       <p class="hint">{{ dateLabel(brief.expires) }} 前有效。不会更改邮件、浏览器或日历提醒。</p>
     </template>
     <template v-else-if="draft">
-      <h2>{{ name(draft.edit.game) }} · {{ draft.cycle?.title || labels[draft.edit.kind!] }}</h2>
+      <h2>
+        {{ name(draft.edit.game) }} ·
+        {{
+          draft.edit.kind === 'code'
+            ? codeNames[draft.edit.category ?? 'live']
+            : draft.cycle?.title || labels[draft.edit.kind!]
+        }}
+      </h2>
       <p v-if="draft.drop" class="info">
         仅限 {{ draft.drop.version }} 版本前瞻{{
           draft.drop.start ? ' · ' + draft.drop.start.replace('T', ' ') : ''
         }}。本场设置优先于整款游戏，不影响其他场次。
       </p>
       <p v-else-if="draft.edit.kind === 'code'" class="info">
-        适用于本游戏各场前瞻，已单独设置的场次保留原选择。
+        {{
+          draft.edit.category && draft.edit.category !== 'live'
+            ? '只修改这一类兑换码的订阅，官方和社区新码合并提醒。'
+            : '适用于本游戏各场前瞻，已单独设置的场次保留原选择。'
+        }}
       </p>
-      <CodeOptions v-if="codes" v-model="codes" compact />
+      <CodeOptions v-if="codes" v-model="codes" :category="draft.edit.category" compact />
       <p v-if="invalidCodes" role="alert">请至少保留一种发码订阅方式。</p>
       <p v-if="draft.cycle">{{ cycleReset(draft.cycle) }} · 北京时间</p>
       <div class="diff">

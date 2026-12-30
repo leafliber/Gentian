@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { CalendarDays, BellRing, Clock3, ListChecks, Gamepad2 } from '@lucide/vue'
-import { eventTitle, format, labels, type Rule, type Item, period, type CodeDrop } from './api'
+import {
+  eventTitle,
+  format,
+  labels,
+  type Rule,
+  type Item,
+  period,
+  type CodeDrop,
+  type CodeCategory,
+} from './api'
 import { items, me, name, logo, shortName } from './store'
-import { codeSummary, hasCodes } from './codes'
+import { codeSummary, hasCodes, gameCodeSummary, gameCodeRule, codeNames } from './codes'
 import { taskName, taskCount } from './tasks'
 import { upcoming } from './setup'
 const props = defineProps<{
@@ -12,6 +21,7 @@ const props = defineProps<{
   now: number
   step: number
   codeGame?: string
+  category: CodeCategory
   reminder?: Item
   drop?: CodeDrop
 }>()
@@ -59,18 +69,18 @@ const help = [
         <small>{{ codeSummary(rule.codes) || '本场不提醒' }}</small>
       </template>
       <template v-else-if="codeGame">
-        <b>所有前瞻场次</b>
-        <small>{{ codeSummary(rule.codes) || '未开启兑换码提醒' }}</small>
-        <p class="hint">单独设置过的场次优先使用本场规则。</p>
+        <b>{{ codeNames[category] }}</b>
+        <small>{{ codeSummary(gameCodeRule(rule, category), category) || '未开启兑换码提醒' }}</small>
+        <p v-if="category === 'live'" class="hint">单独设置过的场次优先使用本场规则。</p>
       </template>
       <template v-else>
         <div class="recap" v-if="step === 3">
           <b class="inline"><Gamepad2 />{{ picks.map(shortName).join('、') }}</b>
           <p v-if="rule.types.length">{{ rule.types.map((t) => labels[t]).join('、') }}</p>
           <small v-if="rule.types.length"><Clock3 /> {{ times || '不发送定时提醒' }}</small>
-          <small v-if="picks.some(hasCodes) && codeSummary(rule.codes)"
-            >前瞻兑换码 · {{ codeSummary(rule.codes) }}</small
-          >
+          <small v-if="gameCodeSummary(rule, picks.some(hasCodes))">{{
+            gameCodeSummary(rule, picks.some(hasCodes))
+          }}</small>
         </div>
         <p class="hint" v-if="taskCount(rule)">
           周期任务 ·
@@ -93,7 +103,7 @@ const help = [
         </div>
         <p v-if="!preview.length && !taskCount(rule)" class="hint">
           {{
-            rule.types.length || codeSummary(rule.codes)
+            rule.types.length || gameCodeSummary(rule, picks.some(hasCodes))
               ? '暂无符合条件的近期日程。官方公布新时间后会自动更新。'
               : '选择要关注的内容后查看日程。'
           }}

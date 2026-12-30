@@ -740,7 +740,7 @@ function closeSearch() {
           ><i class="dot" :class="article.event.game"></i>{{ name(article.event.game) }} ·
           {{ labels[article.event.kind] }}</span
         >
-        <h2 class="detail-title">
+        <h2 v-if="!detailDrop?.category" class="detail-title">
           {{ article.event.kind === 'version' ? eventTitle(article.event) : article.event.title }}
         </h2>
         <p v-if="article.event.start || article.event.end">
@@ -752,7 +752,7 @@ function closeSearch() {
           {{ article.event.reviewNote || '时间待确认' }}。暂不安排提醒和日历。
         </p>
         <p v-else-if="dateOnly(article.event) && (article.event.start || article.event.end)">
-          已确认日期，官方未公布具体时刻。日历按全天显示，不发送定时提醒。
+          已确认日期，来源未注明具体时刻。日历按全天显示，不发送定时提醒。
         </p>
         <p v-else-if="article.event.start.length === 10 || article.event.end.length === 10">
           仅在官方明确具体时刻的一端发送定时提醒。

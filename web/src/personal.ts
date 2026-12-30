@@ -8,13 +8,12 @@ import {
   type Prefs,
   type CodeDrop,
 } from './api.ts'
-import { codeBoard, hasCodeRule } from './codes.ts'
+import { codeBoard, eventCodeRule, hasCodeRule } from './codes.ts'
 import { moments, type Moment } from './agenda.ts'
 import { shift } from './timeline.ts'
 
 export function follows(item: Item, p: Prefs) {
-  if (item.kind === 'code')
-    return hasCodeRule(p.dropRules?.[item.drop || item.id] ?? p.games[item.game]?.codes)
+  if (item.kind === 'code') return hasCodeRule(eventCodeRule(item, p))
   for (const id of [item.id, ...(item.aliases ?? [])])
     if (p.overrides[id] !== undefined) return p.overrides[id]
   return p.games[item.game]?.types?.includes(item.kind) ?? false
@@ -22,9 +21,7 @@ export function follows(item: Item, p: Prefs) {
 
 export function inCalendar(item: Item, p: Prefs) {
   if (item.tentative) return false
-  return item.kind === 'code'
-    ? !!(p.dropRules?.[item.drop || item.id] ?? p.games[item.game]?.codes)?.calendar
-    : follows(item, p)
+  return item.kind === 'code' ? !!eventCodeRule(item, p)?.calendar : follows(item, p)
 }
 export function hasCompletion(item: Item, p?: Prefs) {
   return [item.id, ...(item.aliases ?? [])].some((id) => !!p?.completed?.[id])

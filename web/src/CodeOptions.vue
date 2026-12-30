@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Gift } from '@lucide/vue'
-import type { CodeRule } from './api'
-defineProps<{ compact?: boolean }>()
+import { codeNames } from './codes'
+import type { CodeCategory, CodeRule } from './api'
+defineProps<{ compact?: boolean; category?: CodeCategory }>()
 const rule = defineModel<CodeRule>({ required: true })
 const modes = [
   { id: 'off', label: '关闭' },
@@ -11,33 +12,41 @@ const modes = [
 </script>
 <template>
   <section class="code-options">
-    <h3 v-if="!compact"><Gift />前瞻兑换码</h3>
-    <div class="code-modes" role="group" aria-label="新码提醒">
-      <button
-        v-for="option in modes"
-        :key="option.id"
-        :aria-pressed="rule.mode === option.id"
-        @click="rule.mode = option.id"
-      >
-        {{ option.label }}
-      </button>
-    </div>
-    <p class="hint">
-      {{
-        rule.mode === 'off'
-          ? '不发送新码提醒，仍可单独开启截止提醒。'
-          : rule.mode === 'first'
-            ? '每场首批公布时提醒一次，后续新码在原页面追加。'
-            : '每批新码都会提醒，短时间内的更新合并发送。'
-      }}
-    </p>
-    <label class="setting"
-      ><span>截止前 1 小时提醒<small>仅提醒有明确时刻且未标记的兑换码</small></span
-      ><input class="switch" type="checkbox" v-model="rule.deadline"
-    /></label>
-    <label class="setting"
-      ><span>订阅日历显示兑换截止</span><input class="switch" type="checkbox" v-model="rule.calendar"
-    /></label>
+    <h3 v-if="!compact"><Gift />{{ codeNames[category ?? 'live'] }}</h3>
+    <label v-if="category && category !== 'live'" class="setting">
+      <span>新码提醒<small>官方和社区收录的新码合并提醒，每条注明来源。</small></span>
+      <input class="switch" type="checkbox" v-model="rule.mode" true-value="each" false-value="off" />
+    </label>
+    <template v-else>
+      <div class="code-modes" role="group" aria-label="新码提醒">
+        <button
+          v-for="option in modes"
+          :key="option.id"
+          :aria-pressed="rule.mode === option.id"
+          @click="rule.mode = option.id"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <p class="hint">
+        {{
+          rule.mode === 'off'
+            ? '不发送新码提醒，仍可单独开启截止提醒。'
+            : rule.mode === 'first'
+              ? '每场首批公布时提醒一次，后续新码在原页面追加。'
+              : '每批新码都会提醒，短时间内的更新合并发送。'
+        }}
+      </p>
+    </template>
+    <template v-if="category !== 'permanent'">
+      <label class="setting"
+        ><span>截止前 1 小时提醒<small>仅提醒有明确时刻且未标记的兑换码</small></span
+        ><input class="switch" type="checkbox" v-model="rule.deadline"
+      /></label>
+      <label class="setting"
+        ><span>订阅日历显示兑换截止</span><input class="switch" type="checkbox" v-model="rule.calendar"
+      /></label>
+    </template>
   </section>
 </template>
 <style scoped>

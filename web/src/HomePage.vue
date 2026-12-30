@@ -46,7 +46,7 @@ import {
   toast,
   useAssistantInvite,
 } from './store'
-import { codeExpiry } from './codes'
+import { codeExpiry, codePath, dropTitle, sourceLabel } from './codes'
 import { assistantInvitePath, weeklyExample } from './assistant'
 import { newSubscription } from './setup'
 import { useRedemption } from './redemption'
@@ -180,7 +180,7 @@ function markRead(ids: number[], seen = true) {
   <section v-if="emptyAccount" class="panel setup-invite">
     <img src="/mark.svg" alt="" />
     <h1>先选你玩的游戏</h1>
-    <p>订阅后，首页会显示你关注的版本、日程调整和前瞻兑换码。</p>
+    <p>订阅后，首页会显示你关注的版本、日程调整和兑换码。</p>
     <button class="primary" @click="openPanel(newSubscription)"><Plus />选择游戏</button>
     <button class="link" @click="go('/calendar?scope=all')">先看看全部日历 <ArrowRight /></button>
   </section>
@@ -189,8 +189,11 @@ function markRead(ids: number[], seen = true) {
       <div class="ticket-caption">
         <span class="gift"><Gift /></span>
         <div>
-          <h3>{{ shortName(ticket.drop.game) }} · {{ ticket.drop.version }} 前瞻兑换码</h3>
-          <small>{{ codeExpiry(ticket.drop, now) }}</small>
+          <h3>
+            {{ shortName(ticket.drop.game) }} · {{ dropTitle(ticket.drop)
+            }}{{ ticket.drop.category ? '' : '兑换码' }}
+          </h3>
+          <small>{{ sourceLabel(ticket.drop) }} · {{ codeExpiry(ticket.drop, now) }}</small>
         </div>
       </div>
       <div class="quickcode" :key="ticket.code.id">
@@ -204,7 +207,10 @@ function markRead(ids: number[], seen = true) {
           <CircleCheck />标记已兑
         </button>
       </div>
-      <a class="more-codes" href="/codes" @click.prevent="go('/codes')"
+      <a
+        class="more-codes"
+        :href="codePath(ticket.drop.category)"
+        @click.prevent="go(codePath(ticket.drop.category))"
         >查看兑换码 · {{ pending.length }} <ChevronRight
       /></a>
     </section>

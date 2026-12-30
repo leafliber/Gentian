@@ -585,6 +585,7 @@
 }
 .manage-game button {
   min-height: 40px;
+  scroll-margin-block: 22px;
 }
 .manage-game .danger {
   color: var(--warn);
@@ -607,29 +608,36 @@
   }
 }
 
-/* In-place editing from My Subscriptions */
-.wizard.embedded {
-  height: 100%;
-}
-.embedded .flow-main {
-  padding: var(--pad) var(--pad) 0;
-}
+/* Game dialog. Only the form scrolls, keeping the actions reachable. */
+.wizard.embedded,
 .embedded .wizard-grid {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 18px;
-  min-height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  gap: 0;
 }
-.embedded .flow-rail {
+.embedded .flow-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px var(--pad) var(--pad);
+  outline: none;
+}
+.embedded .flow-rail,
+.rule-column {
   display: contents;
 }
 .embedded .flow-bottom {
-  position: sticky;
-  z-index: 2;
-  bottom: 0;
-  padding: 14px var(--pad) max(14px, env(safe-area-inset-bottom));
-  margin: auto 0 0;
+  position: static;
+  flex: none;
+  max-height: 42dvh;
+  overflow: auto;
+  padding: 12px var(--pad) max(12px, env(safe-area-inset-bottom));
+  margin: 0;
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
@@ -639,69 +647,21 @@
 .embedded .flow-actions button {
   flex: none;
   min-width: auto;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 14px;
 }
-.embedded .preferences,
-.embedded .code-panel {
-  box-shadow: none;
-  border: 0;
-  padding: 0;
-}
-.embedded .preferences,
-.embedded .code-panel,
-.embedded .delivery-note {
-  margin-top: 22px;
-}
-.embedded .topics,
-.embedded .tiles {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
-  margin-top: 10px;
-}
-.embedded .tile .art,
-.embedded .topic small,
-.embedded .topic > svg,
-.embedded .tile-body small {
-  display: none;
-}
-.embedded .tile {
-  border-radius: 11px;
-}
-.embedded .tile-body {
-  padding: 9px;
-  gap: 8px;
-}
-.embedded .tile-body b {
-  font-size: 13px;
-}
-.embedded .tile-body img {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-}
-.embedded .tile .tick {
-  display: none;
-}
-.embedded .tile[aria-pressed='true'] .tick {
-  display: flex;
-  width: 18px;
-  height: 18px;
-  top: 1px;
-  right: 1px;
-  border: 0;
-}
-.embedded .tile[aria-pressed='true'] .tile-body {
-  padding-right: 20px;
-}
-.embedded .topic {
-  padding: 12px;
-  min-height: 46px;
+.selection {
+  margin-bottom: 14px;
 }
 .current-game {
   display: flex;
   gap: 12px;
   align-items: center;
+}
+.current-game .link {
+  margin-left: auto;
+  flex: none;
+  min-height: 44px;
 }
 .current-game img {
   width: 44px;
@@ -709,12 +669,134 @@
   border-radius: 12px;
   object-fit: cover;
 }
+.rule-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  align-content: start;
+  align-items: start;
+  gap: 14px 16px;
+}
+.rule-grid > :not(.rule-column) {
+  grid-column: 1 / -1;
+}
+.rule-grid .rule-column {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.embedded .preferences,
+.embedded .code-panel {
+  padding: 16px;
+  margin: 0;
+}
+.embedded .topics {
+  gap: 9px;
+}
+.embedded .topic {
+  padding: 11px 10px;
+  gap: 7px;
+  min-height: 46px;
+}
+.embedded .topic small {
+  font-size: 11px;
+}
+.embedded .timing {
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.embedded .code-panel > .setting {
+  padding: 10px 0;
+}
+.embedded .code-panel > .setting:last-child {
+  padding-bottom: 0;
+}
+.code-tabs {
+  display: flex;
+  margin-top: 16px;
+  gap: 4px;
+  font-size: 13px;
+}
+.code-tabs button {
+  flex: 1;
+  border-radius: 9px;
+  min-height: 38px;
+  color: var(--muted);
+}
+.code-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 650;
+}
+.embedded .code-options {
+  margin: 10px 0;
+}
+.embedded .delivery-note {
+  padding: 0 5px;
+}
 .embedded .manage-game {
-  margin-top: 10px;
+  margin: 0;
 }
 .embedded .manage-game .quiet {
   color: var(--warn);
 }
-.embedded .flow-main :is(button, input) {
-  scroll-margin-bottom: 88px;
+@media (min-width: 950px) {
+  .embedded .topics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .embedded .topic {
+    gap: 5px;
+    padding: 7px;
+    font-size: 13px;
+    min-height: 42px;
+  }
+  .embedded .topic .tick {
+    height: 17px;
+    width: 17px;
+    order: -1;
+  }
+  .embedded .topic > svg,
+  .embedded .topic small {
+    display: none;
+  }
+}
+@media (min-width: 756px) {
+  .embedded .tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .embedded .tile .art {
+    aspect-ratio: 3.2;
+  }
+}
+@media (max-width: 755px) {
+  .rule-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .embedded .preferences,
+  .embedded .code-panel {
+    padding: 14px;
+  }
+  .embedded .flow-actions .primary {
+    flex: 1;
+    max-width: none;
+  }
+  .code-tabs button {
+    min-height: 44px;
+  }
+  .embedded .flow-main .link,
+  .embedded .manage-game button {
+    min-height: 40px;
+  }
+  .embedded .code-options :deep(.code-modes button) {
+    min-height: 38px;
+  }
+}
+@media (max-width: 365px) {
+  .code-tabs {
+    font-size: 12px;
+  }
+  .embedded .topic {
+    gap: 4px;
+    padding: 8px;
+  }
 }

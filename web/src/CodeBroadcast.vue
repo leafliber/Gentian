@@ -41,10 +41,12 @@ const opening = computed(() => {
       收录后自动更新<span v-if="drop.checked"> · {{ dateLabel(drop.checked) }} 核对</span>
     </div>
     <div class="broadcast-actions">
-      <button class="notify" @click="go(dropSetup(drop.id))">
-        <BellRing v-if="configured" /><BellPlus v-else />{{
-          configured ? '编辑发码提醒' : '发码时提醒我'
-        }}
+      <button
+        class="notify"
+        :title="configured ? '调整本场发码提醒' : undefined"
+        @click="go(dropSetup(drop.id))"
+      >
+        <BellRing v-if="configured" /><BellPlus v-else />{{ configured ? '已订阅' : '发码时提醒我' }}
       </button>
       <button class="view" @click="emit('open', drop.id)">场次详情<ChevronRight /></button>
     </div>
@@ -86,9 +88,8 @@ const opening = computed(() => {
   background:
     linear-gradient(100deg, #0b1533f5 0%, #111937c9 31%, #10163314 79%),
     linear-gradient(0deg, #0c13316e, transparent 65%);
-  border: 1px solid #dce4ff22;
+  box-shadow: inset 0 0 0 1px #dce4ff22;
   border-radius: inherit;
-  box-sizing: border-box;
 }
 .game-line,
 .airtime,

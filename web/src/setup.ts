@@ -1,27 +1,30 @@
 import { taskCount } from './tasks.ts'
-import { hasCodes, hasCodeRule } from './codes.ts'
+import { hasCodes, hasCodeRule, hasGameCodes, codeField } from './codes.ts'
 import { moments } from './agenda.ts'
 import { hasCompletion } from './personal.ts'
 import { emptyGameRule, setMuted } from './subscriptions.ts'
-import { localDay, type Item, type Rule, type Prefs, type CodeRule } from './api.ts'
+import { localDay, type Item, type Rule, type Prefs, type CodeRule, type CodeCategory } from './api.ts'
 
 export const newSubscription = '/subscriptions/new'
 export const calendarPage = '/subscriptions/calendar'
 export const loginPage = '/subscriptions/login'
 export const gameSetup = (id: string) => newSubscription + '?game=' + encodeURIComponent(id)
-export const gameCodesSetup = (id: string) => gameSetup(id) + '&codes=1'
+export const gameCodesSetup = (id: string, kind: CodeCategory = 'live') =>
+  gameSetup(id) + '&codes=' + (kind === 'live' ? '1' : kind)
 export const dropSetup = (id: string) => newSubscription + '?drop=' + encodeURIComponent(id)
 
 // Re-read the saved game at commit time. A guest may have logged in
 // after opening the code form, with schedules and tasks already set.
-export function applyGameCodes(p: Prefs, game: string, codes: CodeRule) {
-  if (!hasCodes(game)) return
+export function applyGameCodes(p: Prefs, game: string, codes: CodeRule, kind: CodeCategory = 'live') {
+  if (kind === 'live' && !hasCodes(game)) return
+  const key = codeField(kind)
   const existing = p.games[game]
   if (hasCodeRule(codes)) {
     const rule = existing ?? emptyGameRule()
-    p.games[game] = { ...rule, codes: { ...codes } }
-  } else if (existing && (existing.types.length || taskCount(existing))) {
-    delete existing.codes
+    p.games[game] = { ...rule, [key]: { ...codes } }
+  } else if (existing) {
+    delete existing[key]
+    if (!existing.types.length && !taskCount(existing) && !hasGameCodes(existing)) delete p.games[game]
   }
 }
 
@@ -32,7 +35,11 @@ export function validSelection(picks: string[], rule: Rule) {
       : rule.tasks?.daily !== undefined || rule.tasks?.weekly !== undefined
   return (
     picks.length > 0 &&
-    (hasTasks || rule.types.length > 0 || (hasCodeRule(rule.codes) && picks.every(hasCodes)))
+    (hasTasks ||
+      hasCodeRule(rule.permanent) ||
+      hasCodeRule(rule.welfare) ||
+      rule.types.length > 0 ||
+      (hasCodeRule(rule.codes) && picks.every(hasCodes)))
   )
 }
 
@@ -53,6 +60,10 @@ export function applyRules(prefs: Prefs, picks: string[], rule: Rule) {
     const next = { ...rule, types: [...rule.types] }
     if (!hasCodes(id) || !hasCodeRule(rule.codes)) delete next.codes
     else next.codes = { ...rule.codes! }
+    for (const key of ['permanent', 'welfare'] as const) {
+      if (hasCodeRule(rule[key])) next[key] = { ...rule[key]! }
+      else delete next[key]
+    }
     const tasksForGame = rule.tasks ?? prefs.games[id]?.tasks
     if (tasksForGame) next.tasks = { ...tasksForGame }
     if (picks.length > 1) {
@@ -79,7 +90,10 @@ export function upcoming(items: Item[], games: string[], rule: Rule, now: number
   const today = localDay(new Date(now))
   const list = items.filter((e) => {
     if (!games.includes(e.game) || e.cancelled || e.tentative || hasCompletion(e, prefs)) return false
-    if (e.kind === 'code') return hasCodes(e.game) && hasCodeRule(prefs?.dropRules?.[e.id] ?? rule.codes)
+    if (e.kind === 'code')
+      return e.codeCategory
+        ? hasCodeRule(rule[e.codeCategory])
+        : hasCodes(e.game) && hasCodeRule(prefs?.dropRules?.[e.id] ?? rule.codes)
     for (const id of [e.id, ...(e.aliases ?? [])]) {
       if (prefs?.overrides[id] !== undefined) return prefs.overrides[id]
     }
@@ -93,7 +107,11 @@ export function upcoming(items: Item[], games: string[], rule: Rule, now: number
 export function hasCalendarItems(p: Prefs) {
   return (
     Object.values(p.games).some(
-      (r) => r.types.length || r.codes?.calendar || (p.routine?.calendar && taskCount(r)),
+      (r) =>
+        r.types.length ||
+        r.codes?.calendar ||
+        r.welfare?.calendar ||
+        (p.routine?.calendar && taskCount(r)),
     ) ||
     Object.values(p.overrides).some(Boolean) ||
     Object.values(p.dropRules ?? {}).some((r) => r.calendar)

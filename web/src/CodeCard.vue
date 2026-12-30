@@ -15,10 +15,19 @@ import {
 } from '@lucide/vue'
 import { dateLabel, type CodeDrop } from './api'
 import { busy, me, shortName, logo, cover, marks, go } from './store'
-import { codeState, codeDeadline, codeExpiry, codeSummary, hasCodeRule } from './codes'
+import {
+  codeState,
+  codeDeadline,
+  codeExpiry,
+  codeSummary,
+  hasCodeRule,
+  gameCodeRule,
+  codeNames,
+  sourceLabel,
+} from './codes'
 import { countdown } from './agenda'
 import { useRedemption } from './redemption'
-import { dropSetup } from './setup'
+import { dropSetup, gameCodesSetup } from './setup'
 const props = defineProps<{ drop: CodeDrop; now: number; featured?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 const state = computed(() => codeState(props.drop, props.now))
@@ -35,9 +44,11 @@ function copyRemaining() {
 }
 const { copy, mark, copied } = useRedemption()
 const current = computed(
-  () => me.value?.prefs?.dropRules?.[props.drop.id] ?? me.value?.prefs?.games[props.drop.game]?.codes,
+  () =>
+    (props.drop.category ? undefined : me.value?.prefs?.dropRules?.[props.drop.id]) ??
+    gameCodeRule(me.value?.prefs.games[props.drop.game], props.drop.category),
 )
-const override = computed(() => !!me.value?.prefs?.dropRules?.[props.drop.id])
+const override = computed(() => !props.drop.category && !!me.value?.prefs?.dropRules?.[props.drop.id])
 </script>
 <template>
   <section class="code-card" :class="{ panel: featured }">
@@ -68,7 +79,7 @@ const override = computed(() => !!me.value?.prefs?.dropRules?.[props.drop.id])
     </template>
     <template v-else>
       <header class="bar">
-        <h3><Gift />前瞻兑换码</h3>
+        <h3><Gift />{{ codeNames[drop.category ?? 'live'] }}</h3>
         <span class="tag" :class="available ? 'green' : 'grey'">{{ state }}</span>
       </header>
       <p class="hint">{{ codeExpiry(drop, now) }}</p>
@@ -136,25 +147,34 @@ const override = computed(() => !!me.value?.prefs?.dropRules?.[props.drop.id])
     <template v-else>
       <small v-if="!me?.id && available">兑换标记保存在当前设备。登录后可使用账号标记并设置提醒。</small>
       <details class="proof">
-        <summary>官方来源 · {{ drop.sources.length }} 份</summary>
+        <summary>{{ sourceLabel(drop) }} · {{ drop.sources.length }} 份</summary>
         <small v-if="drop.checked">最近核对 {{ dateLabel(drop.checked) }} · 本地时间</small>
         <div v-for="s in drop.sources" :key="s.key">
           <a v-if="s.url" :href="s.url" rel="noopener noreferrer" target="_blank"
             >{{ s.label }} <ArrowUpRight /></a
           ><b v-else>{{ s.label }}</b>
           <small
-            >{{ s.method || '官方公告' }} · {{ s.key.startsWith('comment-') ? '回顾帖发布于 ' : ''
+            >{{ s.origin ? s.origin + ' · ' : '' }}{{ s.method || '官方公告' }} ·
+            {{ s.community ? '首次收录于 ' : s.key.startsWith('comment-') ? '回顾帖发布于 ' : ''
             }}{{ dateLabel(s.at) }}</small
           >
           <blockquote v-if="s.evidence">{{ s.evidence }}</blockquote>
         </div>
       </details>
       <div v-if="available || state === '即将开播' || state === '等待发码' || override">
-        <button class="outline wide" @click="go(dropSetup(drop.id))">
+        <button
+          v-if="drop.category"
+          class="outline wide"
+          @click="go(gameCodesSetup(drop.game, drop.category))"
+        >
+          <Bell />{{ hasCodeRule(current) ? '编辑' : '设置' }}{{ codeNames[drop.category] }}提醒
+        </button>
+        <button v-else class="outline wide" @click="go(dropSetup(drop.id))">
           <Bell />{{ hasCodeRule(current) || override ? '编辑本场提醒' : '本场兑换码提醒' }}
         </button>
         <small v-if="current">
-          {{ override ? '本场单独设置' : '跟随游戏订阅' }} · {{ codeSummary(current) || '已关闭' }}
+          {{ override ? '本场单独设置' : '跟随游戏订阅' }} ·
+          {{ codeSummary(current, drop.category) || '已关闭' }}
         </small>
         <button v-if="me?.id" class="link more-codes" @click="go('/subscriptions')">
           管理通知渠道 <ChevronRight />

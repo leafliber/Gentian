@@ -2,10 +2,21 @@
 import { computed, ref, watch } from 'vue'
 import { Bell, BellPlus, BellRing, CheckCheck, ChevronRight, Gift, History } from '@lucide/vue'
 import { type CodeDrop, format } from './api'
-import { busy, drops, games, go, logo, marks, me, personalDrops, shortName } from './store'
-import { codeBoard, codeState, codeSummary, hasCodes } from './codes'
+import { busy, drops, games, go, logo, marks, me, personalDrops, routeSearch, shortName } from './store'
+import {
+  categories,
+  codeBoard,
+  codeNames,
+  codePath,
+  codeState,
+  codeSummary,
+  gameCodeRule,
+  hasCodes,
+  sourceLabel,
+} from './codes'
 import { gameCodesSetup } from './setup'
 import CodeBroadcast from './CodeBroadcast.vue'
+import RewardList from './RewardList.vue'
 import CodeCard from './CodeCard.vue'
 import SelectMenu from './SelectMenu.vue'
 
@@ -13,20 +24,34 @@ const props = defineProps<{ now: number; issue: boolean }>()
 const emit = defineEmits<{ detail: [id: string]; retry: [] }>()
 const all = ref(false)
 const mine = computed(() => me.value?.id && !all.value)
-const visible = computed(() => (mine.value ? personalDrops.value : drops.value))
-const board = computed(() => codeBoard(visible.value, marks.value, props.now))
+const category = computed(
+  () => categories.find((k) => k === new URLSearchParams(routeSearch.value).get('category')) ?? 'live',
+)
+const live = computed(() => category.value === 'live')
+const scoped = computed(() => (mine.value ? personalDrops.value : drops.value))
+const tabs = computed(() =>
+  categories.map((kind) => {
+    const list = scoped.value.filter((d) => (d.category ?? 'live') === kind)
+    return { kind, board: codeBoard(list, marks.value, props.now), list }
+  }),
+)
+const selected = computed(() => tabs.value.find((t) => t.kind === category.value)!)
+const visible = computed(() => selected.value.list)
+const board = computed(() => selected.value.board)
 const alerts = computed(() =>
   games.value
     .filter(
       (g) =>
-        hasCodes(g.id) &&
+        (!live.value || hasCodes(g.id)) &&
         (!mine.value || me.value?.prefs.games[g.id] || visible.value.some((d) => d.game === g.id)),
     )
     .map((g) => {
-      const r = me.value?.prefs.games[g.id]?.codes
+      const r = gameCodeRule(me.value?.prefs.games[g.id], category.value)
       const label =
         r?.mode === 'each'
-          ? '每批提醒'
+          ? live.value
+            ? '每批提醒'
+            : '新码提醒'
           : r?.mode === 'first'
             ? '首批提醒'
             : r?.deadline
@@ -34,7 +59,7 @@ const alerts = computed(() =>
               : r?.calendar
                 ? '日历同步'
                 : '设置'
-      return { id: g.id, summary: codeSummary(r), label }
+      return { id: g.id, summary: codeSummary(r, category.value), label }
     }),
 )
 const sidePreview = computed(
@@ -45,14 +70,14 @@ const sidePreview = computed(
 )
 const filter = ref('')
 const options = computed(() => [
-  { value: '', label: '全部场次' },
+  { value: '', label: live.value ? '全部场次' : '全部游戏' },
   ...Array.from(new Set(board.value.history.map((d) => d.game)), (game) => ({
     value: game,
     label: shortName(game),
     image: logo(game),
   })),
 ])
-watch(all, () => (filter.value = ''))
+watch([all, category], () => (filter.value = ''))
 watch(options, (list) => {
   if (!list.some((o) => o.value === filter.value)) filter.value = ''
 })
@@ -80,6 +105,17 @@ function quantity(drop: CodeDrop) {
       <span v-else>暂无待兑换码</span>
     </div>
   </div>
+  <div class="code-tabs" role="group" aria-label="兑换码类型">
+    <button
+      v-for="tab in tabs"
+      :key="tab.kind"
+      :aria-pressed="tab.kind === category"
+      @click="go(codePath(tab.kind))"
+    >
+      {{ codeNames[tab.kind]
+      }}<span v-if="tab.board.pending.length">{{ tab.board.pending.length }}</span>
+    </button>
+  </div>
   <div class="panel sync-issue" v-if="issue" role="alert">
     兑换码暂时无法更新{{ drops.length ? '，以下为上次同步的结果' : '' }}。
     <button class="link" :disabled="busy" @click="emit('retry')">重新加载</button>
@@ -90,14 +126,17 @@ function quantity(drop: CodeDrop) {
     :class="{ single: !alerts.length, paired: sidePreview }"
   >
     <div class="offers">
-      <CodeCard
-        v-for="d in board.active"
-        :key="d.id"
-        :drop="d"
-        :now="now"
-        featured
-        @open="emit('detail', $event)"
-      />
+      <RewardList v-if="!live" :items="board.active" :now="now" @open="emit('detail', $event)" />
+      <template v-else>
+        <CodeCard
+          v-for="d in board.active"
+          :key="d.id"
+          :drop="d"
+          :now="now"
+          featured
+          @open="emit('detail', $event)"
+        />
+      </template>
       <p class="local-note" v-if="!me?.id && board.active.length">
         兑换标记仅保存在此浏览器。复制后，请在游戏内兑换。
       </p>
@@ -112,7 +151,8 @@ function quantity(drop: CodeDrop) {
         <button v-for="d in board.finished" :key="d.id" @click="emit('detail', d.id)">
           <img :src="logo(d.game)" alt="" />
           <span
-            >{{ shortName(d.game) }} · {{ d.version }} 前瞻<small>{{ quantity(d) }}</small></span
+            >{{ shortName(d.game) }} · {{ d.category ? d.codes[0]?.value : d.version + ' 前瞻'
+            }}<small>{{ d.category ? sourceLabel(d) : quantity(d) }}</small></span
           >
           <span>查看或撤销</span><ChevronRight />
         </button>
@@ -122,19 +162,20 @@ function quantity(drop: CodeDrop) {
         class="empty-offers panel"
       >
         <Gift />
-        <h2>{{ mine ? '已订阅的游戏暂无新码或前瞻' : '暂无新码或前瞻直播' }}</h2>
-        <p>官方公布后，新的兑换码会自动显示在这里。</p>
+        <h2>{{ (mine ? '已订阅的游戏' : '') + '暂无' + codeNames[category] }}</h2>
+        <p>收录新码后会自动显示在这里。</p>
         <button class="link" v-if="mine" @click="all = true">查看全部游戏<ChevronRight /></button>
       </section>
     </div>
     <section class="panel code-alerts" v-if="alerts.length">
-      <h2><Bell />发码提醒</h2>
+      <h2><Bell />{{ live ? '前瞻码' : category === 'permanent' ? '常驻码' : '活动福利码' }}提醒</h2>
+      <small v-if="!live">同类新码合并提醒，每条注明来源。</small>
       <div class="alert-games">
         <button
           v-for="{ id, summary, label } in alerts"
           :key="id"
           :title="summary || '设置发码提醒'"
-          @click="go(gameCodesSetup(id))"
+          @click="go(gameCodesSetup(id, category))"
         >
           <img :src="logo(id)" alt="" />
           <span class="game-label">{{ shortName(id) }}</span>
@@ -156,14 +197,15 @@ function quantity(drop: CodeDrop) {
   </section>
   <section v-if="board.history.length" class="code-history">
     <div class="bar">
-      <h2><History />历史场次<small>最近 60 天</small></h2>
-      <SelectMenu v-if="options.length > 2" v-model="filter" label="筛选历史场次" :options="options" />
+      <h2><History />{{ live ? '历史场次' : '历史兑换码' }}<small v-if="live">最近 60 天</small></h2>
+      <SelectMenu v-if="options.length > 2" v-model="filter" label="按游戏筛选" :options="options" />
     </div>
     <div class="panel archives">
       <button v-for="d in history" :key="d.id" class="archive" @click="emit('detail', d.id)">
         <img :src="logo(d.game)" alt="" />
         <b
-          >{{ shortName(d.game) }}<span>{{ d.version }} 版本前瞻</span></b
+          >{{ shortName(d.game)
+          }}<span>{{ d.category ? d.codes[0]?.value : d.version + ' 版本前瞻' }}</span></b
         >
         <span class="when">
           <template v-if="d.end && !d.conflict && codeState(d, now) !== '已撤回'"
@@ -172,7 +214,7 @@ function quantity(drop: CodeDrop) {
           <template v-else-if="d.start">{{ format(d.start) }} 开播</template>
           <template v-else>时间待确认</template>
         </span>
-        <span class="amount">{{ quantity(d) }}</span>
+        <span class="amount">{{ d.category ? sourceLabel(d) : quantity(d) }}</span>
         <span class="past-state">{{ codeState(d, now) }}</span>
         <ChevronRight />
       </button>
@@ -180,6 +222,54 @@ function quantity(drop: CodeDrop) {
   </section>
 </template>
 <style scoped>
+.code-tabs {
+  display: flex;
+  gap: clamp(12px, 3vw, 34px);
+  border-bottom: 1px solid var(--line);
+  margin: -6px 0 var(--gap);
+}
+.code-tabs button {
+  font-size: clamp(13px, 3.4vw, 15px);
+  font-weight: 600;
+  padding: 10px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  gap: 5px;
+}
+.code-tabs [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.code-tabs span {
+  background: var(--soft);
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.code-tabs [aria-pressed='true'] span {
+  background: var(--tint);
+}
+.archive b,
+.collected button > span:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 410px) {
+  .code-tabs {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .code-tabs button {
+    gap: 3px;
+    font-size: 12px;
+  }
+  .code-tabs span {
+    padding: 1px 4px;
+    font-size: 11px;
+  }
+}
+
 .codes-header {
   justify-content: flex-start;
   gap: 18px;
@@ -281,8 +371,7 @@ function quantity(drop: CodeDrop) {
   object-fit: cover;
   border-radius: 10px;
 }
-.code-alerts .game-label,
-.collected button > span:first-of-type {
+.code-alerts .game-label {
   font-weight: 590;
   white-space: nowrap;
 }
