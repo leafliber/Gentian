@@ -69,28 +69,56 @@ func (a *App) recent(w http.ResponseWriter, r *http.Request) string {
 	}
 	return id
 }
-func (a *App) session(w http.ResponseWriter, r *http.Request, id string) {
+
+const sessionAge = 30 * 86400
+
+type authFailure struct {
+	status  int
+	message string
+}
+
+func (e authFailure) Error() string { return e.message }
+
+func authFailed(w http.ResponseWriter, err error) bool {
+	if f, ok := err.(authFailure); ok {
+		fail(w, f.status, f.message)
+		return true
+	}
+	return internal(w, err)
+}
+
+// The caller serializes credential changes through session creation. No
+// request reads or response writes belong in this critical section.
+func (a *App) newSession(old, uid string) (string, error) {
 	raw := token()
-	const age = 30 * 86400
-	t, e := a.db.Begin()
-	if internal(w, e) {
-		return
+	t, err := a.db.Begin()
+	if err != nil {
+		return "", err
 	}
 	defer t.Rollback()
-	old := signed(r, "session")
-	if _, e = t.Exec("DELETE FROM devices WHERE session=?", old); internal(w, e) {
+	if _, err = t.Exec("DELETE FROM devices WHERE session=?", old); err != nil {
+		return "", err
+	}
+	if _, err = t.Exec("DELETE FROM sessions WHERE id=?", old); err != nil {
+		return "", err
+	}
+	if _, err = t.Exec("INSERT INTO sessions VALUES(?,?,?,?)", digest(raw), uid, now()+sessionAge, now()); err != nil {
+		return "", err
+	}
+	return raw, t.Commit()
+}
+
+func (a *App) verified(w http.ResponseWriter, raw string, err error) {
+	if authFailed(w, err) {
 		return
 	}
-	if _, e = t.Exec("DELETE FROM sessions WHERE id=?", old); internal(w, e) {
-		return
+	if raw != "" {
+		a.cookie(w, "session", raw, sessionAge)
 	}
-	if _, e = t.Exec("INSERT INTO sessions VALUES(?,?,?,?)", digest(raw), id, now()+age, now()); internal(w, e) || internal(w, t.Commit()) {
-		return
-	}
-	a.cookie(w, "session", raw, age)
 	a.cookie(w, "challenge", "", -1)
 	respond(w, true)
 }
+
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	id := signed(r, "session")
 	_, e := a.db.Exec("DELETE FROM devices WHERE session=?", id)
@@ -177,48 +205,56 @@ func (a *App) requestCode(w http.ResponseWriter, r *http.Request) {
 	respond(w, true)
 }
 func (a *App) verifyCode(w http.ResponseWriter, r *http.Request) {
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
 	uid, ok := a.checkPurpose(w, r)
 	if !ok {
+		return
+	}
+	if !a.limit("mail-verify:"+a.access.client(r).String(), 90, 300) {
+		fail(w, 429, "验证过于频繁，请稍后重试")
 		return
 	}
 	var v struct{ Code string }
 	if !read(w, r, &v) {
 		return
 	}
-	id := signed(r, "challenge")
-	var email, mac string
-	e := a.db.QueryRow("UPDATE challenges SET attempts=attempts+1 WHERE id=? AND uid=? AND kind='email' AND attempts<5 AND expires>? RETURNING address,body", id, uid, now()).Scan(&email, &mac)
-	if e != nil || !hmac.Equal([]byte(mac), []byte(a.codeMAC(id, v.Code))) {
-		fail(w, 400, "验证码错误或已过期")
+	// An authenticated binding must still be authorized after a slow read.
+	if uid != "" && a.recent(w, r) == "" {
 		return
 	}
-	if _, e = a.db.Exec("DELETE FROM challenges WHERE id=?", id); internal(w, e) {
-		return
+	raw, err := a.redeemCode(uid, signed(r, "session"), signed(r, "challenge"), v.Code)
+	a.verified(w, raw, err)
+}
+
+func (a *App) redeemCode(uid, old, id, code string) (string, error) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	var email, mac string
+	e := a.db.QueryRow("UPDATE challenges SET attempts=attempts+1 WHERE id=? AND uid=? AND kind='email' AND attempts<5 AND expires>? RETURNING address,body", id, uid, now()).Scan(&email, &mac)
+	if e != nil || !hmac.Equal([]byte(mac), []byte(a.codeMAC(id, code))) {
+		return "", authFailure{400, "验证码错误或已过期"}
+	}
+	if _, e = a.db.Exec("DELETE FROM challenges WHERE id=?", id); e != nil {
+		return "", e
 	}
 	if uid != "" {
 		result, err := a.db.Exec("UPDATE accounts SET email=? WHERE id=? AND email IS NULL", email, uid)
 		if err != nil {
-			fail(w, 409, "此邮箱已绑定其他账号")
-			return
+			return "", authFailure{409, "此邮箱已绑定其他账号"}
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			fail(w, 409, "请先解绑原邮箱")
-			return
+			return "", authFailure{409, "请先解绑原邮箱"}
 		}
-		a.cookie(w, "challenge", "", -1)
-		respond(w, true)
-		return
+		return "", nil
 	}
 	e = a.db.QueryRow("SELECT id FROM accounts WHERE email=?", email).Scan(&uid)
 	if errors.Is(e, sql.ErrNoRows) {
 		uid = token()
 		_, e = a.db.Exec("INSERT INTO accounts(id,email,created) VALUES(?,?,?)", uid, email, now())
 	}
-	if !internal(w, e) {
-		a.session(w, r, uid)
+	if e != nil {
+		return "", e
 	}
+	return a.newSession(old, uid)
 }
 
 type account struct {
@@ -301,100 +337,120 @@ func (a *App) keyOptions(w http.ResponseWriter, r *http.Request) {
 	respond(w, opts)
 }
 func (a *App) keyVerify(w http.ResponseWriter, r *http.Request) {
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
 	uid, ok := a.checkPurpose(w, r)
 	if !ok {
 		return
 	}
+	// Claim the one-time challenge before parsing WebAuthn input. Scan
+	// finishes the statement, releasing the DB connection before any HTTP I/O.
+	action := r.PathValue("action")
 	var raw string
 	var sess webauthn.SessionData
-	action := r.PathValue("action")
 	e := a.db.QueryRow("DELETE FROM challenges WHERE id=? AND kind=? AND uid=? AND expires>? RETURNING body", signed(r, "challenge"), "key:"+action, uid, now()).Scan(&raw)
 	if e != nil || json.Unmarshal([]byte(raw), &sess) != nil {
 		fail(w, 400, "验证已失效，请重试")
 		return
 	}
 	if action == "register" {
-		u := account{id: string(sess.UserID)}
-		if uid != "" {
-			u, e = a.user(uid)
-			if internal(w, e) {
-				return
-			}
-		}
-		key, e := a.wa.FinishRegistration(u, sess, r)
-		if e != nil {
+		registration, err := protocol.ParseCredentialCreationResponse(r)
+		if err != nil {
 			fail(w, 400, "注册验证失败，请重试")
 			return
 		}
-		t, e := a.db.Begin()
-		if internal(w, e) {
+		if uid != "" && a.recent(w, r) == "" {
 			return
 		}
-		defer t.Rollback()
-		if uid == "" {
-			if _, e = t.Exec("INSERT INTO accounts(id,created) VALUES(?,?)", u.id, now()); internal(w, e) {
-				return
-			}
-		}
-		_, e = t.Exec("INSERT INTO passkeys VALUES(?,?,?,?)", hex.EncodeToString(key.ID), u.id, pack(key), now())
-		if e != nil {
-			fail(w, 409, "此通行密钥无法绑定")
-			return
-		}
-		if internal(w, t.Commit()) {
-			return
-		}
-		if uid != "" {
-			a.cookie(w, "challenge", "", -1)
-			respond(w, true)
-			return
-		}
-		a.session(w, r, u.id)
+		session, err := a.registerKey(uid, signed(r, "session"), sess, registration)
+		a.verified(w, session, err)
 		return
 	}
-	user, cred, e := a.wa.FinishPasskeyLogin(func(raw, handle []byte) (webauthn.User, error) { return a.user(string(handle)) }, sess, r)
-	if e != nil || cred.Authenticator.CloneWarning {
+	login, err := protocol.ParseCredentialRequestResponse(r)
+	if err != nil {
 		fail(w, 401, "通行密钥验证失败")
 		return
 	}
-	uid = string(user.WebAuthnID())
-	_, e = a.db.Exec("UPDATE passkeys SET body=? WHERE id=? AND uid=?", pack(cred), hex.EncodeToString(cred.ID), uid)
-	if !internal(w, e) {
-		a.session(w, r, uid)
-	}
+	session, err := a.loginKey(signed(r, "session"), sess, login)
+	a.verified(w, session, err)
 }
-func (a *App) detach(w http.ResponseWriter, r *http.Request) {
+
+func (a *App) registerKey(uid, old string, sess webauthn.SessionData, response *protocol.ParsedCredentialCreationData) (string, error) {
+	u := account{id: string(sess.UserID)}
+	if uid != "" {
+		var err error
+		u, err = a.user(uid)
+		if err != nil {
+			return "", err
+		}
+	}
+	key, err := a.wa.CreateCredential(u, sess, response)
+	if err != nil {
+		return "", authFailure{400, "注册验证失败，请重试"}
+	}
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
-	uid := a.recent(w, r)
-	if uid == "" {
-		return
-	}
-	t, e := a.db.Begin()
-	if internal(w, e) {
-		return
+	t, err := a.db.Begin()
+	if err != nil {
+		return "", err
 	}
 	defer t.Rollback()
-	if key := r.PathValue("id"); key != "" {
-		_, e = t.Exec("DELETE FROM passkeys WHERE id=? AND uid=?", key, uid)
-	} else {
-		_, e = t.Exec("UPDATE accounts SET email=NULL,prefs=json_set(prefs,'$.email',json('false')),rev=rev+1 WHERE id=?", uid)
+	if uid == "" {
+		if _, err = t.Exec("INSERT INTO accounts(id,created) VALUES(?,?)", u.id, now()); err != nil {
+			return "", err
+		}
 	}
-	if internal(w, e) {
-		return
+	if _, err = t.Exec("INSERT INTO passkeys VALUES(?,?,?,?)", hex.EncodeToString(key.ID), u.id, pack(key), now()); err != nil {
+		return "", authFailure{409, "此通行密钥无法绑定"}
 	}
-	var count int
-	e = t.QueryRow("SELECT (email IS NOT NULL)+(SELECT count(*) FROM passkeys WHERE uid=?) FROM accounts WHERE id=?", uid, uid).Scan(&count)
-	if internal(w, e) {
-		return
+	if err = t.Commit(); err != nil || uid != "" {
+		return "", err
 	}
-	if count < 1 {
-		fail(w, 409, "请至少保留一种登录方式")
-		return
+	return a.newSession(old, u.id)
+}
+
+func (a *App) loginKey(old string, sess webauthn.SessionData, response *protocol.ParsedCredentialAssertionData) (string, error) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	user, cred, err := a.wa.ValidatePasskeyLogin(func(raw, handle []byte) (webauthn.User, error) { return a.user(string(handle)) }, sess, response)
+	if err != nil || cred.Authenticator.CloneWarning {
+		return "", authFailure{401, "通行密钥验证失败"}
 	}
-	if !internal(w, t.Commit()) {
+	uid := string(user.WebAuthnID())
+	if _, err = a.db.Exec("UPDATE passkeys SET body=? WHERE id=? AND uid=?", pack(cred), hex.EncodeToString(cred.ID), uid); err != nil {
+		return "", err
+	}
+	return a.newSession(old, uid)
+}
+
+func (a *App) detach(w http.ResponseWriter, r *http.Request) {
+	uid := a.recent(w, r)
+	if uid != "" && !authFailed(w, a.removeCredential(uid, r.PathValue("id"))) {
 		respond(w, true)
 	}
+}
+
+func (a *App) removeCredential(uid, key string) error {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	t, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	if key != "" {
+		_, err = t.Exec("DELETE FROM passkeys WHERE id=? AND uid=?", key, uid)
+	} else {
+		_, err = t.Exec("UPDATE accounts SET email=NULL,prefs=json_set(prefs,'$.email',json('false')),rev=rev+1 WHERE id=?", uid)
+	}
+	if err != nil {
+		return err
+	}
+	var count int
+	err = t.QueryRow("SELECT (email IS NOT NULL)+(SELECT count(*) FROM passkeys WHERE uid=?) FROM accounts WHERE id=?", uid, uid).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count < 1 {
+		return authFailure{409, "请至少保留一种登录方式"}
+	}
+	return t.Commit()
 }

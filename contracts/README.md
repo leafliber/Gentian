@@ -38,7 +38,7 @@
 | 方法与路径 | 请求与效果 |
 | --- | --- |
 | `POST /auth/email/request` | `{"email":"player@example.org"}`，成功后保留挑战 Cookie |
-| `POST /auth/email/verify` | `{"code":"012345"}`，验证成功创建或登录账号，换发会话 Cookie |
+| `POST /auth/email/verify` | `{"code":"012345"}`，验证成功创建或登录账号，换发会话 Cookie。登录和绑定邮箱的验证合计每个来源每 5 分钟最多 90 次，每个验证码最多尝试 5 次 |
 | `POST /auth/passkeys/{register,login}/options` | 返回标准 `publicKey` 参数，保留挑战 Cookie |
 | `POST /auth/passkeys/{register,login}/verify` | 提交对应的 WebAuthn 注册或断言 JSON，成功登录 |
 | `POST /auth/logout` | 撤销当前会话及此会话设备推送 |
