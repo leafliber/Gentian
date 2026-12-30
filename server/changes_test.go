@@ -123,8 +123,8 @@ func TestOfficialChangeLifecycle(t *testing.T) {
 		}
 		return nil
 	}
-	a.dispatch(context.Background())
-	a.dispatch(context.Background())
+	a.dispatch(context.Background(), deliverNow)
+	a.dispatch(context.Background(), deliverNow)
 	if sent != 1 || sqlCount(t, a, "change_outbox") != 0 || sqlCount(t, a, "deliveries WHERE done=1") != 1 {
 		t.Fatal("delivery not idempotent", sent)
 	}
@@ -171,13 +171,13 @@ func TestCoalescedChangesSurviveRestart(t *testing.T) {
 		}
 		return nil
 	}
-	b.dispatch(context.Background())
-	b.dispatch(context.Background())
+	b.dispatch(context.Background(), deliverNow)
+	b.dispatch(context.Background(), deliverNow)
 	if n != 2 || sqlCount(t, b, "change_outbox") != 1 {
 		t.Fatal("retry state", n)
 	}
 	b.db.Exec("UPDATE deliveries SET retry=0")
-	b.dispatch(context.Background())
+	b.dispatch(context.Background(), deliverNow)
 	if n != 3 || sqlCount(t, b, "change_outbox") != 0 {
 		t.Fatal("retry failed", n)
 	}
@@ -289,13 +289,13 @@ func TestPushChangeCoalescing(t *testing.T) {
 	d.Text = strings.Replace(d.Text, "04/10", "04/15", 1)
 	runNotice(t, a, d)
 	runNotice(t, a, notice())
-	a.dispatch(context.Background())
+	a.dispatch(context.Background(), deliverNow)
 	if deliveries != 0 || sqlCount(t, a, "change_outbox") != 0 {
 		t.Fatal("reverted edit delivered")
 	}
 	runNotice(t, a, d)
-	a.dispatch(context.Background())
-	a.dispatch(context.Background())
+	a.dispatch(context.Background(), deliverNow)
+	a.dispatch(context.Background(), deliverNow)
 	if deliveries != 1 || sqlCount(t, a, "deliveries WHERE done=1") != 1 {
 		t.Fatal("expected one successful push", deliveries)
 	}

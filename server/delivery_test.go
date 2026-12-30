@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"database/sql"
@@ -8,9 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// Feature-level tests run the same final checks and delivery synchronously.
+func deliverNow(_ target, _ string, send func()) { send() }
 
 func addTestDevice(t *testing.T, a *App, uid, id, body string) {
 	t.Helper()
@@ -232,5 +237,111 @@ func TestPushPolicyAtDelivery(t *testing.T) {
 	a.deliver(t.Context(), all[0], "old-provider", notification{})
 	if calls != 5 {
 		t.Fatal("legacy address escaped provider check")
+	}
+}
+
+func TestDeliveryIsolationAcrossSweeps(t *testing.T) {
+	a := testApp(t)
+	cfg := sampleSMTP()
+	a.smtp.Store(&cfg)
+	d := notice()
+	ev := runNotice(t, a, d)
+	prefs := Prefs{Overrides: map[string]bool{ev.ID: true}}
+	slow := testPlayer(t, a, "slow", prefs)
+	enablePush(t, a, slow, "slow")
+	d.Text = strings.Replace(d.Text, "04/10", "04/11", 1)
+	runNotice(t, a, d)
+	started := make(chan struct{}, 2)
+	fast := make(chan struct{}, 1)
+	mail := make(chan struct{}, 1)
+	a.pushClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/slow" {
+			started <- struct{}{}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		fast <- struct{}{}
+		return reply(201, ""), nil
+	})
+	a.mail = func(_ context.Context, _ smtpConfig, to string, _ mailMessage) error {
+		if to != "normal@example.org" {
+			t.Errorf("unexpected mail to %s", to)
+		}
+		mail <- struct{}{}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	ticks := make(chan time.Time, 1)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); a.runDeliveries(ctx, ticks) }()
+	defer func() {
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(3 * time.Second):
+			t.Error("workers did not stop on cancellation")
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial push not started")
+	}
+	// New work, including cleanup, arrives while the original push is blocked.
+	prefs.Email = true
+	normal := testPlayer(t, a, "normal", prefs)
+	enablePush(t, a, normal, "normal")
+	storageExec(t, a.db, "INSERT INTO sessions VALUES('expired','normal',0,0)")
+	d.Text = strings.Replace(d.Text, "04/11", "04/12", 1)
+	runNotice(t, a, d)
+	ticks <- time.Now()
+	deadline := time.After(3 * time.Second)
+	fastDone, mailDone := fast, mail
+	for fastDone != nil || mailDone != nil {
+		select {
+		case <-started:
+			t.Fatal("same account occupied two push workers")
+		case <-fastDone:
+			fastDone = nil
+		case <-mailDone:
+			mailDone = nil
+		case <-deadline:
+			t.Fatal("slow push blocked the next sweep, another user's push or email")
+		}
+	}
+	if sqlCount(t, a, "sessions WHERE id='expired'") != 0 {
+		t.Fatal("cleanup did not run")
+	}
+}
+
+func TestDeliveryQueueFairness(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	q := startDeliveryQueue(ctx, &wg, 1)
+	defer func() { cancel(); wg.Wait() }()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	results := make(chan string, 4)
+	q.add("a", "a1", func() {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	<-started
+	q.add("a", "a1", func() { results <- "duplicate" })
+	q.add("a", "a2", func() { results <- "a2" })
+	q.add("b", "b1", func() { results <- "b1" })
+	close(release)
+	for _, want := range []string{"b1", "a2"} {
+		select {
+		case got := <-results:
+			if got != want {
+				t.Fatalf("want %s got %s", want, got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("queue stalled")
+		}
 	}
 }

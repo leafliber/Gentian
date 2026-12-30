@@ -130,7 +130,7 @@ type changeJob struct {
 const pruneChangesSQL = `DELETE FROM change_outbox WHERE created<? OR EXISTS (
  SELECT 1 FROM deliveries d WHERE d.id=change_outbox.delivery AND (d.done=1 OR d.attempts>=3))`
 
-func (a *App) dispatchChanges(ctx context.Context, all []target) {
+func (a *App) dispatchChanges(ctx context.Context, all []target, enqueue enqueueDelivery) {
 	// Coalesce a chain of edits into the latest schedule relative to the
 	// subscriber's last version. Retire exhausted jobs across restarts.
 	_, e := a.db.Exec(pruneChangesSQL, now()-86400)
@@ -139,6 +139,7 @@ func (a *App) dispatchChanges(ctx context.Context, all []target) {
 	}
 	rows, e := a.db.Query(`SELECT uid,channel,destination,delivery,previous,current FROM change_outbox o
         WHERE (channel<>'email' OR ?) AND NOT EXISTS(SELECT 1 FROM deliveries WHERE id=o.delivery AND retry>?)
+        AND NOT EXISTS(SELECT 1 FROM devices WHERE id=o.channel AND retry>unixepoch())
         ORDER BY created LIMIT 200`, a.smtp.Load().Enabled, now())
 	if e != nil {
 		return
@@ -166,7 +167,7 @@ func (a *App) dispatchChanges(ctx context.Context, all []target) {
 			a.db.Exec("DELETE FROM change_outbox WHERE delivery=?", j.key)
 			continue
 		}
-		a.sendChange(ctx, t, j)
+		enqueue(t, j.key, func() { a.sendChange(ctx, t, j) })
 	}
 }
 func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
@@ -174,7 +175,8 @@ func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
 	var paused, pending bool
 	err := a.db.QueryRow(`SELECT e.body,a.prefs,EXISTS(SELECT 1 FROM paused_notifications WHERE uid=a.id),
         d.state IN ('queued','processing') FROM change_outbox o JOIN accounts a ON a.id=o.uid
-        JOIN events e ON e.id=o.event JOIN docs d ON d.id=e.doc WHERE o.delivery=?`, j.key).Scan(&event, &p, &paused, &pending)
+        JOIN events e ON e.id=o.event JOIN docs d ON d.id=e.doc
+        WHERE o.delivery=? AND o.created>=unixepoch()-86400`, j.key).Scan(&event, &p, &paused, &pending)
 	if err != nil || pending {
 		return
 	}

@@ -120,7 +120,7 @@ func TestPausedDispatch(t *testing.T) {
 		if call(a, "PUT", "admin/users/demo/notifications", pack(map[string]bool{"paused": paused}), a.admin).Code != 200 {
 			t.Fatal("pause failed")
 		}
-		a.dispatch(context.Background())
+		a.dispatch(context.Background(), deliverNow)
 		var n int
 		// With SMTP disabled, only the browser channel may claim a delivery.
 		if e := a.db.QueryRow("SELECT count(*) FROM deliveries").Scan(&n); e != nil || paused && n != 0 || !paused && n != 1 {

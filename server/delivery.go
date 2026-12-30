@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -75,14 +76,41 @@ func reminders(ev Event, r Rule, at time.Time) []due {
 	}
 	return out
 }
+
 func (a *App) deliverLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	a.runDeliveries(ctx, ticker.C)
+}
+
+func (a *App) runDeliveries(ctx context.Context, ticks <-chan time.Time) {
+	var workers sync.WaitGroup
+	mail := startDeliveryQueue(ctx, &workers, 1)
+	push := startDeliveryQueue(ctx, &workers, 4)
+	defer workers.Wait()
+	enqueue := func(t target, key string, send func()) {
+		// Avoid filling bounded queues with reminders already handled on
+		// earlier sweeps. The atomic claim in deliver remains authoritative.
+		var skip bool
+		if a.db.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM deliveries WHERE id=?1 AND (done=1 OR attempts>=3 OR retry>?2))
+			OR (?3<>'email' AND EXISTS(SELECT 1 FROM devices WHERE id=?3 AND retry>?2))`,
+			key, now(), t.id).Scan(&skip) != nil || skip {
+			return
+		}
+		if t.id == "email" {
+			mail.add(t.uid, key, send)
+		} else {
+			push.add(t.uid, key, send)
+		}
+	}
 	for ctx.Err() == nil {
 		a.pruneExpired()
-		a.dispatch(ctx)
+		a.dispatch(ctx, enqueue)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(30 * time.Second):
+		case <-ticks:
 		}
 	}
 }
@@ -128,17 +156,17 @@ func targets(q queryer) ([]target, error) {
 	}
 	return all, rows.Err()
 }
-func (a *App) dispatch(ctx context.Context) {
+func (a *App) dispatch(ctx context.Context, enqueue enqueueDelivery) {
 	all, e := targets(a.db)
 	if e != nil {
 		return
 	}
-	a.dispatchChanges(ctx, all)
-	a.dispatchCodes(ctx, all, now())
+	a.dispatchChanges(ctx, all, enqueue)
+	a.dispatchCodes(ctx, all, now(), enqueue)
 	if len(all) == 0 || ctx.Err() != nil {
 		return
 	}
-	a.dispatchTasks(ctx, all, time.Now())
+	a.dispatchTasks(ctx, all, time.Now(), enqueue)
 	events, e := a.allEvents()
 	if e != nil {
 		return
@@ -157,11 +185,15 @@ func (a *App) dispatch(ctx context.Context) {
 				continue
 			}
 			for _, d := range reminders(ev, rule, at) {
-				a.send(ctx, t, ev, d)
+				enqueue(t, reminderKey(t, ev.ID, d), func() { a.send(ctx, t, ev, d) })
 			}
 		}
 	}
 }
+func reminderKey(t target, id string, d due) string {
+	return digest(strings.Join([]string{t.uid, t.id, id, d.label, utc(d.at)}, "/"))
+}
+
 func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 	var rev int
 	var raw string
@@ -180,16 +212,13 @@ func (a *App) send(ctx context.Context, t target, ev Event, d due) {
 	if r, ok := prefs.match(ev); !ok || prefs.completed(ev) || !slices.Contains(reminders(ev, r, time.Now()), d) {
 		return
 	}
-	deliveryKey := func(id string) string {
-		return digest(strings.Join([]string{t.uid, t.id, id, d.label, utc(d.at)}, "/"))
-	}
 	for _, id := range ev.Aliases {
 		var sent bool
-		if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM deliveries WHERE id=? AND done=1)", deliveryKey(id)).Scan(&sent) != nil || sent {
+		if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM deliveries WHERE id=? AND done=1)", reminderKey(t, id, d)).Scan(&sent) != nil || sent {
 			return
 		}
 	}
-	key := deliveryKey(ev.ID)
+	key := reminderKey(t, ev.ID, d)
 	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
 	body := d.at.In(cn).Format("01 月 02 日 15:04") + " " + d.label + "（北京时间）"
 	a.deliver(ctx, t, key, notification{

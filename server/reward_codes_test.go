@@ -147,7 +147,7 @@ func TestRewardBatchByCategory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.dispatchCodes(context.Background(), all, at+sec)
+		a.dispatchCodes(context.Background(), all, at+sec, deliverNow)
 	}
 	dispatch(61)
 	if len(sent) != 0 {

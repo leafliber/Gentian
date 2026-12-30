@@ -177,7 +177,7 @@ func TestCodeNotificationsAndMarks(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		a.dispatchCodes(ctx, all, at+sec)
+		a.dispatchCodes(ctx, all, at+sec, deliverNow)
 	}
 	dispatch(45)
 	if len(sent) > 0 {
@@ -356,7 +356,7 @@ func TestCodePushAndOldImports(t *testing.T) {
 		t.Fatal(d)
 	}
 	for range 2 {
-		a.dispatchCodes(context.Background(), all, at+60)
+		a.dispatchCodes(context.Background(), all, at+60, deliverNow)
 	}
 	if calls != 1 {
 		t.Fatal("date-only expiry or push dedup", calls)
@@ -365,7 +365,7 @@ func TestCodePushAndOldImports(t *testing.T) {
 	saveBatch(t, a, at+65, last)
 	last.Withdrawn = true
 	saveBatch(t, a, at+80, last)
-	a.dispatchCodes(context.Background(), all, at+135)
+	a.dispatchCodes(context.Background(), all, at+135, deliverNow)
 	if calls != 1 {
 		t.Fatal("withdrawn code sent")
 	}

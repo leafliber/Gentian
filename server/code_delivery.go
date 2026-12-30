@@ -135,12 +135,13 @@ func queueCodes(t *sql.Tx, d codeDrop, fresh []giftCode, first bool, at int64) e
 
 type codeJob struct {
 	key, uid, channel, drop string
+	ready                   int64
 	first                   bool
 	ids                     []string
 }
 
 func (a *App) pendingCodes(at int64) ([]codeJob, error) {
-	rows, e := a.db.Query(`SELECT j.id,j.uid,j.channel,j.campaign,j.first,j.codes FROM code_jobs j LEFT JOIN deliveries d ON j.id=d.id
+	rows, e := a.db.Query(`SELECT j.id,j.uid,j.channel,j.campaign,j.ready,j.first,j.codes FROM code_jobs j LEFT JOIN deliveries d ON j.id=d.id
  WHERE j.ready<=? AND j.ready>? AND (d.id IS NULL OR (d.done=0 AND d.attempts<3 AND d.retry<=?))`, at, at-3600, at)
 	if e != nil {
 		return nil, e
@@ -150,7 +151,7 @@ func (a *App) pendingCodes(at int64) ([]codeJob, error) {
 	for rows.Next() {
 		var j codeJob
 		var raw string
-		if e = rows.Scan(&j.key, &j.uid, &j.channel, &j.drop, &j.first, &raw); e != nil {
+		if e = rows.Scan(&j.key, &j.uid, &j.channel, &j.drop, &j.ready, &j.first, &raw); e != nil {
 			return nil, e
 		}
 		if e = json.Unmarshal([]byte(raw), &j.ids); e != nil {
@@ -164,7 +165,7 @@ func (a *App) pendingCodes(at int64) ([]codeJob, error) {
 const pruneCodeJobsSQL = `DELETE FROM code_jobs WHERE ready<? OR EXISTS (
  SELECT 1 FROM deliveries d WHERE d.id=code_jobs.id AND d.done=1)`
 
-func (a *App) dispatchCodes(ctx context.Context, all []target, at int64) {
+func (a *App) dispatchCodes(ctx context.Context, all []target, at int64, enqueue enqueueDelivery) {
 	if _, err := a.db.Exec(pruneCodeJobsSQL, at-3600); err != nil {
 		return
 	}
@@ -185,7 +186,7 @@ func (a *App) dispatchCodes(ctx context.Context, all []target, at int64) {
 			return
 		}
 		if dest, ok := byTarget[[2]string{j.uid, j.channel}]; ok {
-			a.sendCodes(ctx, dest, j, at)
+			enqueue(dest, j.key, func() { a.sendCodes(ctx, dest, j, at) })
 		}
 	}
 	drops, e := recentDrops(a.db, at)
@@ -216,12 +217,15 @@ func (a *App) dispatchCodes(ctx context.Context, all []target, at int64) {
 			if d.Category == welfare {
 				key = digest(pack([]string{"welfare-end", d.Game, d.End, dest.uid, dest.id}))
 			}
-			a.sendCodes(ctx, dest, codeJob{key: key, drop: d.ID}, at)
+			enqueue(dest, key, func() { a.sendCodes(ctx, dest, codeJob{key: key, drop: d.ID}, at) })
 		}
 	}
 }
 func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 	at = max(at, now())
+	if j.ready != 0 && j.ready <= at-3600 {
+		return
+	}
 	var p Prefs
 	var raw string
 	if a.db.QueryRow("SELECT prefs FROM accounts WHERE id=? AND id NOT IN (SELECT uid FROM paused_notifications)", t.uid).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &p) != nil || t.id == "email" && !p.Email {

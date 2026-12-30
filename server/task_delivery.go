@@ -76,7 +76,7 @@ func (a *App) taskBatches(b cycleBook, t target, at time.Time) map[string][]occu
 	return groups
 }
 
-func (a *App) dispatchTasks(ctx context.Context, all []target, at time.Time) {
+func (a *App) dispatchTasks(ctx context.Context, all []target, at time.Time, enqueue enqueueDelivery) {
 	if len(all) == 0 {
 		return
 	}
@@ -91,36 +91,42 @@ func (a *App) dispatchTasks(ctx context.Context, all []target, at time.Time) {
 			return
 		}
 		for key := range a.taskBatches(book, t, at) {
-			var paused bool
-			if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM paused_notifications WHERE uid=?) OR EXISTS(SELECT 1 FROM deliveries WHERE id=? AND done=1)", t.uid, key).Scan(&paused) != nil || paused {
-				continue
-			}
-			p, _, err := accountPrefs(a.db, t.uid)
-			if err != nil || t.id == "email" && !p.Email {
-				continue
-			}
-			t.prefs = p
-			fresh, err := readCycles(a.db)
-			if err != nil {
-				return
-			}
-			group := a.taskBatches(fresh, t, at.Add(time.Since(started)).Truncate(time.Second))[key]
-			if len(group) == 0 {
-				continue
-			}
-			var labels []string
-			for _, v := range group {
-				labels = append(labels, findGame(v.Game).Name+" · "+v.Title)
-			}
-			title := fmt.Sprintf("还有 %d 项周期任务", len(group))
-			body := strings.Join(labels[:min(6, len(labels))], "、")
-			if len(labels) > 6 {
-				body += " 等"
-			}
-			a.deliver(ctx, t, key, notification{
-				path: "/subscriptions/tasks", title: title, body: body,
-				email: func() mailContent { return tasksMail(group, p.Routine) },
+			enqueue(t, key, func() {
+				a.sendTasks(ctx, t, key, at.Add(time.Since(started)).Truncate(time.Second))
 			})
 		}
 	}
+}
+
+func (a *App) sendTasks(ctx context.Context, t target, key string, at time.Time) {
+	var paused bool
+	if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM paused_notifications WHERE uid=?) OR EXISTS(SELECT 1 FROM deliveries WHERE id=? AND done=1)", t.uid, key).Scan(&paused) != nil || paused {
+		return
+	}
+	p, _, err := accountPrefs(a.db, t.uid)
+	if err != nil || t.id == "email" && !p.Email {
+		return
+	}
+	t.prefs = p
+	fresh, err := readCycles(a.db)
+	if err != nil {
+		return
+	}
+	group := a.taskBatches(fresh, t, at)[key]
+	if len(group) == 0 {
+		return
+	}
+	var labels []string
+	for _, v := range group {
+		labels = append(labels, findGame(v.Game).Name+" · "+v.Title)
+	}
+	title := fmt.Sprintf("还有 %d 项周期任务", len(group))
+	body := strings.Join(labels[:min(6, len(labels))], "、")
+	if len(labels) > 6 {
+		body += " 等"
+	}
+	a.deliver(ctx, t, key, notification{
+		path: "/subscriptions/tasks", title: title, body: body,
+		email: func() mailContent { return tasksMail(group, p.Routine) },
+	})
 }
