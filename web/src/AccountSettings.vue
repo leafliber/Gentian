@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, Plus, Fingerprint, Mail, Monitor, BellRing, KeyRound } from '@lucide/vue'
+import { Plus, Fingerprint, Mail, Monitor, BellRing, KeyRound } from '@lucide/vue'
 import { api, dateLabel } from './api'
 import {
   me,
@@ -15,22 +15,11 @@ import {
   run,
   busy,
   toast,
-  routeSearch,
 } from './store'
 import { loginPage } from './setup'
 
-const props = defineProps<{ section?: 'keys' | 'channels' }>()
-const account = computed(() => (props.section ?? tab.value) === 'keys')
+const account = computed(() => tab.value === 'keys')
 const supportsPush = pushSupported()
-
-const back = computed(() => {
-  const from = new URLSearchParams(routeSearch.value).get('from')
-  return from === 'tasks'
-    ? '/subscriptions/tasks'
-    : from === 'alerts'
-      ? '/subscriptions?tab=alerts'
-      : '/subscriptions'
-})
 const updating = ref('')
 function updateChannel(message: string, task: () => Promise<void>) {
   if (busy.value) return
@@ -69,11 +58,10 @@ function detach(path: string) {
 </script>
 
 <template>
-  <div v-if="me?.id" :class="{ embedded: section }">
-    <button v-if="!section" class="quiet" @click="go(back)"><ArrowLeft />返回我的订阅</button>
+  <div v-if="me?.id" class="account-settings">
     <div class="bar account-head">
       <div>
-        <h1 v-if="!section">{{ account ? '账号与登录' : '接收设置' }}</h1>
+        <h1>{{ account ? '账号与登录' : '接收设置' }}</h1>
         <p v-if="account">{{ me.email || '订阅账号 ' + me.id.slice(0, 7) }}</p>
         <p v-else>修改后自动保存。邮件对整个账号生效，浏览器推送仅影响本机。</p>
       </div>
@@ -193,7 +181,7 @@ function detach(path: string) {
 </template>
 <style scoped>
 .account-head {
-  margin: 10px 0 20px;
+  margin-bottom: 20px;
   align-items: flex-start;
 }
 .account-head > div {
@@ -210,19 +198,15 @@ function detach(path: string) {
 .channels {
   max-width: 780px;
 }
-.embedded .layout {
-  grid-template-columns: minmax(0, 1fr);
+.account-settings .layout {
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 35%);
 }
-.embedded .account-head {
-  margin-top: 0;
-}
-.embedded .channels .panel,
-.embedded .layout > section {
-  border: none;
-  box-shadow: none;
-  padding: 0;
-}
-.embedded .channels h2 {
-  display: none;
+@media (max-width: 755px) {
+  .account-settings .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setting .link {
+    min-height: 44px;
+  }
 }
 </style>

@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, ArrowRight, CalendarPlus, RefreshCw, Unlink } from '@lucide/vue'
+import { ArrowRight, CalendarPlus, RefreshCw, Unlink } from '@lucide/vue'
 import { api } from './api'
 import { busy, go, me, run, toast } from './store'
 import { hasCalendarItems, newSubscription } from './setup'
 import CalendarOptions from './CalendarOptions.vue'
 import CalendarConnect from './CalendarConnect.vue'
-
-defineProps<{ embedded?: boolean }>()
 
 type Action = 'PUT' | 'POST' | 'DELETE'
 const pending = ref<Action>()
@@ -36,8 +34,7 @@ function change(action: Action) {
 </script>
 <template>
   <div class="calendar-page" v-if="me?.id">
-    <button v-if="!embedded" class="quiet" @click="go('/subscriptions')"><ArrowLeft />我的订阅</button>
-    <h1 v-if="!embedded">私人日历</h1>
+    <h1>私人日历</h1>
     <div class="calendar-grid">
       <section class="panel">
         <template v-if="!eligible">
@@ -104,7 +101,7 @@ function change(action: Action) {
   margin: auto;
 }
 h1 {
-  margin: 8px 0 22px;
+  margin-bottom: 20px;
 }
 .calendar-grid {
   display: grid;

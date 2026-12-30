@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { CalendarClock, CalendarPlus, ChartNoAxesGantt, ListClock, Search, X } from '@lucide/vue'
 import { labels, type Item, type Kind } from './api'
-import { games, items, me, match, completed, name, openPanel, routeSearch } from './store'
+import { games, items, me, match, completed, name, go, openPanel, routeSearch } from './store'
 import { calendarPage, newSubscription } from './setup'
 import { actionable, phase, closing, inCalendar } from './personal'
 import TaskList from './TaskList.vue'
@@ -116,7 +116,7 @@ const flat = computed(() =>
         <ChartNoAxesGantt />时间轴
       </button>
     </div>
-    <button class="outline" @click="openPanel(calendarPage)"><CalendarPlus />订阅日历</button>
+    <button class="outline" @click="go(calendarPage)"><CalendarPlus />订阅日历</button>
   </div>
   <div class="calendar-tools">
     <div v-if="me?.id" class="segments" role="group" aria-label="日历范围">

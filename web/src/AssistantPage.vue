@@ -11,21 +11,18 @@ import {
   Unplug,
 } from '@lucide/vue'
 import { api, errMessage, dateLabel } from './api'
-import { me, go, toast, run, busy, shortName, routeSearch, panel, openPanel } from './store'
+import { me, go, toast, run, busy, shortName, routeSearch } from './store'
 import { installPrompt, granted, weeklyExample, weeklyAssistantPath, type Connection } from './assistant'
 import BriefingPanel from './BriefingPanel.vue'
-const props = defineProps<{ publicPage?: boolean; embedded?: boolean }>()
-const params = computed(
-  () => new URLSearchParams(props.embedded ? panel.value?.search : routeSearch.value),
-)
+const props = defineProps<{ publicPage?: boolean }>()
+const params = computed(() => new URLSearchParams(routeSearch.value))
 const tab = computed({
   get: () => (params.value.get('tab') === 'briefing' ? 'briefing' : 'connect'),
   set: (value: string) => {
     const search = new URLSearchParams(params.value)
     if (value === 'briefing') search.set('tab', value)
     else search.delete('tab')
-    const navigate = props.embedded ? openPanel : go
-    navigate('/subscriptions/ai' + (search.size ? '?' + search : ''))
+    go('/subscriptions/ai' + (search.size ? '?' + search : ''))
   },
 })
 const info = ref({ version: '', origin: location.origin })
@@ -170,19 +167,29 @@ onUnmounted(() => {
 <template>
   <div class="assistant">
     <div class="bar title">
-      <div>
-        <h1 v-if="!embedded">{{ publicPage ? '安装 Gentian Skill' : 'AI 助手' }}</h1>
+      <div v-if="publicPage">
+        <h1>安装 Gentian Skill</h1>
         <p>查询游戏日程、兑换码和任务进度，按你的习惯生成简报。</p>
       </div>
       <button class="link" v-if="publicPage" @click="go(connectPath)">
         {{ me?.id ? '管理授权' : '登录并连接' }}<ArrowRight />
       </button>
+      <template v-else>
+        <div class="heading">
+          <h1>AI 助手与简报</h1>
+          <small v-if="!failure" :class="{ connected: me?.assistantConnected }">
+            {{ me?.assistantConnected ? '已连接' : '未连接' }}
+          </small>
+        </div>
+        <nav aria-label="助手设置" class="assistant-tabs">
+          <button :aria-pressed="tab === 'briefing'" @click="tab = 'briefing'">
+            <Sparkles />我的简报
+          </button>
+          <button :aria-pressed="tab === 'connect'" @click="tab = 'connect'"><Link2 />连接与权限</button>
+        </nav>
+      </template>
     </div>
     <p v-if="failure" role="alert">{{ failure }} <button class="link" @click="refresh">重试</button></p>
-    <nav v-if="!publicPage" aria-label="助手设置" class="assistant-tabs">
-      <button :aria-pressed="tab === 'connect'" @click="tab = 'connect'"><Link2 />连接与权限</button>
-      <button :aria-pressed="tab === 'briefing'" @click="tab = 'briefing'"><Sparkles />我的简报</button>
-    </nav>
     <BriefingPanel
       v-if="!publicPage"
       v-show="tab === 'briefing'"
@@ -190,8 +197,61 @@ onUnmounted(() => {
       :visible="tab === 'briefing'"
       @connect="tab = 'connect'"
     />
-    <div class="assistant-grid" v-show="publicPage || tab === 'connect'">
-      <section class="panel">
+    <div
+      class="assistant-grid"
+      :class="{ managed: list.length }"
+      v-show="publicPage || tab === 'connect'"
+    >
+      <section class="panel connections" v-if="!publicPage">
+        <div class="bar">
+          <h2><Link2 />我的连接 · {{ list.length }}</h2>
+          <button class="quiet" @click="refresh" :disabled="working">
+            <span v-if="working" class="spinner" /><RefreshCw v-else />刷新
+          </button>
+        </div>
+        <p v-if="!list.length && !failure" class="hint">
+          授权后会在这里显示连接状态、访问范围和最近操作。
+        </p>
+        <div class="connection" v-for="c in list" :key="c.id">
+          <div class="bar">
+            <b>{{ c.name }}</b><span class="badge">{{
+              c.otherSite
+                ? '其他站点授权'
+                : c.expires <= Date.now() / 1000
+                  ? '已过期'
+                  : c.connected
+                    ? '已连接'
+                    : '等待首次查询'
+            }}</span>
+          </div>
+          <p>
+            {{ c.games.map(shortName).join('、') }} ·
+            {{ granted(c).length ? '可写入 ' + granted(c).length + ' 项' : '只读与预览' }}
+          </p>
+          <div v-for="p in granted(c)" :key="p.scope" class="bar permission">
+            <span>{{ p.name }}</span>
+            <button class="quiet" v-if="remove === c.id + '/' + p.scope" @click="remove = ''">
+              取消
+            </button>
+            <button
+              class="link"
+              :disabled="busy"
+              @click="revoke(c, p.scope)"
+              :aria-label="'撤销' + p.name"
+            >
+              {{ remove === c.id + '/' + p.scope ? '确认撤销' : '撤销' }}
+            </button>
+          </div>
+          <small v-if="c.accessed">{{ dateLabel(c.accessed) }} · {{ actions[c.action] }}</small>
+          <small>{{ dateLabel(c.expires) }} 到期 · 新增写入权限需重新授权</small>
+          <p v-if="remove === c.id">断开后，该连接的待确认调整将失效，已有订阅会保留。</p>
+          <button class="link" :disabled="busy" @click="disconnect(c)">
+            <Unplug />{{ remove === c.id ? '确认断开' : '断开连接' }}
+          </button>
+          <button class="quiet" v-if="remove === c.id" @click="remove = ''">取消</button>
+        </div>
+      </section>
+      <section class="panel installation">
         <div class="steps">
           <template v-for="(step, i) in ['安装', '授权', '已连接']" :key="step">
             <i v-if="i" /><span :class="{ ready: i === 0 || (i === 1 && authorized.length) || active }"
@@ -240,79 +300,28 @@ onUnmounted(() => {
           {{ info.version === 'dev' ? '本地开发版' : info.version }}</small
         >
       </section>
-      <aside>
-        <section class="panel examples">
-          <div class="bar">
-            <h2><Sparkles />连接后可以这样问</h2>
-            <small>示例</small>
-          </div>
-          <div class="choices">
-            <button
-              v-for="(p, i) in prompts"
-              :key="p.title"
-              :aria-pressed="example === i"
-              @click="example = i"
-            >
-              {{ p.title }}
-            </button>
-          </div>
-          <p class="bubble">{{ prompts[example].text }}</p>
-          <b class="reply"><img src="/mark.svg" alt="" /> Gentian</b>
-          <div class="panel hint-box">
-            <p>{{ prompts[example].hint }}</p>
-            <button class="link" @click="copy(prompts[example].text, '提问')"><Copy />复制提问</button>
-          </div>
-        </section>
-        <section class="panel" v-if="!publicPage">
-          <div class="bar">
-            <h2>我的连接 · {{ list.length }}</h2>
-            <button class="quiet" @click="refresh" :disabled="working">
-              <span v-if="working" class="spinner" /><RefreshCw v-else />刷新
-            </button>
-          </div>
-          <p v-if="!list.length && !failure" class="hint">
-            授权后会在这里显示连接状态、访问范围和最近操作。
-          </p>
-          <div class="connection" v-for="c in list" :key="c.id">
-            <div class="bar">
-              <b>{{ c.name }}</b><span class="badge">{{
-                c.otherSite
-                  ? '其他站点授权'
-                  : c.expires <= Date.now() / 1000
-                    ? '已过期'
-                    : c.connected
-                      ? '已连接'
-                      : '等待首次查询'
-              }}</span>
-            </div>
-            <p>
-              {{ c.games.map(shortName).join('、') }} ·
-              {{ granted(c).length ? '可写入 ' + granted(c).length + ' 项' : '只读与预览' }}
-            </p>
-            <div v-for="p in granted(c)" :key="p.scope" class="bar permission">
-              <span>{{ p.name }}</span>
-              <button class="quiet" v-if="remove === c.id + '/' + p.scope" @click="remove = ''">
-                取消
-              </button>
-              <button
-                class="link"
-                :disabled="busy"
-                @click="revoke(c, p.scope)"
-                :aria-label="'撤销' + p.name"
-              >
-                {{ remove === c.id + '/' + p.scope ? '确认撤销' : '撤销' }}
-              </button>
-            </div>
-            <small v-if="c.accessed">{{ dateLabel(c.accessed) }} · {{ actions[c.action] }}</small>
-            <small>{{ dateLabel(c.expires) }} 到期 · 新增写入权限需重新授权</small>
-            <p v-if="remove === c.id">断开后，该连接的待确认调整将失效，已有订阅会保留。</p>
-            <button class="link" :disabled="busy" @click="disconnect(c)">
-              <Unplug />{{ remove === c.id ? '确认断开' : '断开连接' }}
-            </button>
-            <button class="quiet" v-if="remove === c.id" @click="remove = ''">取消</button>
-          </div>
-        </section>
-      </aside>
+      <section class="panel examples">
+        <div class="bar">
+          <h2><Sparkles />连接后可以这样问</h2>
+          <small>示例</small>
+        </div>
+        <div class="choices">
+          <button
+            v-for="(p, i) in prompts"
+            :key="p.title"
+            :aria-pressed="example === i"
+            @click="example = i"
+          >
+            {{ p.title }}
+          </button>
+        </div>
+        <p class="bubble">{{ prompts[example].text }}</p>
+        <b class="reply"><img src="/mark.svg" alt="" /> Gentian</b>
+        <div class="panel hint-box">
+          <p>{{ prompts[example].hint }}</p>
+          <button class="link" @click="copy(prompts[example].text, '提问')"><Copy />复制提问</button>
+        </div>
+      </section>
     </div>
     <p class="security">
       <ShieldCheck />
@@ -324,6 +333,27 @@ onUnmounted(() => {
 .assistant {
   container-type: inline-size;
 }
+.heading,
+.heading small {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.heading small {
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.heading small::before {
+  content: '';
+  height: 7px;
+  width: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.connected {
+  color: var(--good);
+}
 .assistant-tabs {
   display: flex;
   gap: 5px;
@@ -332,7 +362,7 @@ onUnmounted(() => {
   border: 1px solid var(--line);
   border-radius: 14px;
   width: fit-content;
-  margin: 0 0 20px;
+  margin: 0;
 }
 .assistant-tabs button {
   font-size: 14px;
@@ -372,6 +402,18 @@ onUnmounted(() => {
 }
 .assistant-grid > * {
   min-width: 0;
+}
+.assistant-grid:not(.managed) .connections {
+  order: 1;
+}
+@container (min-width: 801px) {
+  .managed .connections,
+  .assistant-grid:not(.managed):has(.connections) .installation {
+    grid-row: span 2;
+  }
+  .managed .installation {
+    order: 1;
+  }
 }
 .title {
   margin-bottom: 16px;
@@ -553,6 +595,26 @@ summary {
   }
   .install {
     padding: 12px;
+  }
+}
+@container (max-width: 600px) {
+  .title {
+    margin-bottom: 12px;
+  }
+  .connections button {
+    min-height: 44px;
+  }
+  .connection .permission .link {
+    min-height: 36px;
+  }
+  .assistant-tabs {
+    width: 100%;
+  }
+  .assistant-tabs button {
+    flex: 1;
+    padding-inline: 4px;
+    min-height: 42px;
+    font-size: 13px;
   }
 }
 </style>

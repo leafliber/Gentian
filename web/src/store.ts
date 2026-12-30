@@ -1,5 +1,5 @@
 import { ref, computed, watch, onUnmounted, toRef, nextTick } from 'vue'
-import { canOverlay, panelFor } from './panels'
+import { canOverlay, panelFor, settingFor } from './panels'
 import { emptyGameRule, channels, isMuted, setMuted } from './subscriptions'
 import {
   api,
@@ -56,13 +56,13 @@ export const error = ref('')
 export const modal = ref<'detail' | ''>('')
 export const page = ref(location.pathname)
 export const routeSearch = ref(location.search)
-// The URL belongs to the topmost view. Keep page and its filters intact behind a drawer.
+// The URL belongs to the topmost view. Preserve the page behind the game editor.
 export const panel = ref<ReturnType<typeof panelFor>>()
+export const setting = computed(() => settingFor(page.value, routeSearch.value))
 export const tab = computed(() => {
+  if (setting.value) return setting.value
   if (page.value === '/subscriptions/tasks') return 'tasks'
-  if (page.value === '/subscriptions/ai') return 'ai'
-  const key = new URLSearchParams(routeSearch.value).get('tab')
-  return key === 'keys' || key === 'alerts' || key === 'channels' ? key : 'manage'
+  return new URLSearchParams(routeSearch.value).get('tab') === 'alerts' ? 'alerts' : 'manage'
 })
 export const sources = ref({ games: false, events: false, codes: false })
 export const kinds = Object.keys(labels) as Kind[]
@@ -205,8 +205,12 @@ export function useAssistantInvite() {
 }
 const guards = new Set<(route: string) => boolean>()
 export function useDraft(dirty: () => boolean, label: string, stays?: (route: string) => boolean) {
+  const inPanel = !!panel.value
   const check = (route: string) =>
-    !dirty() || stays?.(route) || confirm(label + '尚未保存。要放弃更改并离开吗？')
+    (!inPanel && route === page.value + routeSearch.value) ||
+    !dirty() ||
+    stays?.(route) ||
+    confirm(label + '尚未保存。要放弃更改并离开吗？')
   guards.add(check)
   const unload = (e: BeforeUnloadEvent) => {
     if (dirty()) {
@@ -229,7 +233,7 @@ export function canLeave(route: string) {
 export function openPanel(route: string) {
   const next = panelFor(route, me.value?.prefs.games)
   if (!next || !me.value?.id || !canOverlay(page.value, routeSearch.value)) return go(route)
-  if (!canLeave(route)) return false
+  if (panel.value && !canLeave(route)) return false
   const state = { panelFrom: page.value + routeSearch.value }
   if (panel.value) history.replaceState(state, '', route)
   else history.pushState(state, '', route)

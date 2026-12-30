@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Sparkles, Clock3, Copy, Check, ArrowRight, RefreshCw } from '@lucide/vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Sparkles, Clock3, Copy, Check, ArrowLeft, ArrowRight, Eye, RefreshCw } from '@lucide/vue'
 import { api, errMessage, RequestError } from './api'
-import { toast, shortName, logo, useDraft } from './store'
+import { toast, shortName, logo, useDraft, me } from './store'
 import { jobPrompt, sections, ranges, type BriefingSettings, type Connection } from './assistant'
 import SelectMenu from './SelectMenu.vue'
 
@@ -19,7 +19,14 @@ interface Preview {
     event: { id: string; game: string; title: string; start: string; end: string; tentative: boolean }
   }[]
   changes: { reason: string; current: { game: string; title: string } }[]
-  codes: { game: string; code: string; reward: string; end: string }[]
+  codes: {
+    category?: string
+    source?: string
+    game: string
+    code: string
+    reward: string
+    end: string
+  }[]
   briefs: { game: string; title: string; label: string; text: string }[]
   focus: { game: string; ids: string[]; titles: string[]; edge: string; at: string }[]
   from: string
@@ -43,6 +50,7 @@ useDraft(
   (route) => route.split('?')[0] === '/subscriptions/ai',
 )
 const valid = computed(() => !!settings.value?.time && !!settings.value.sections.length)
+const rangeLabel = computed(() => ranges.find((r) => r.value === settings.value?.range)?.label)
 const clients = computed(() =>
   props.connections.map((c, i) => ({ value: c.id, label: c.name + ' · ' + (i + 1) })),
 )
@@ -121,6 +129,16 @@ watch(
   { immediate: true },
 )
 const expanded = ref(false)
+const previewing = ref(false)
+const previewButton = ref<HTMLButtonElement>()
+const backButton = ref<HTMLButtonElement>()
+async function togglePreview() {
+  previewing.value = !previewing.value
+  await nextTick()
+  const target = previewing.value ? backButton.value : previewButton.value
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'nearest' })
+}
 const retry = ref(0)
 watch(
   [
@@ -128,6 +146,7 @@ watch(
     () => JSON.stringify(settings.value),
     grant,
     retry,
+    () => me.value?.revision,
     () => using.value?.games.join(','),
   ],
   (_, __, cleanup) => {
@@ -182,7 +201,13 @@ const rows = computed(() => {
     ...p.codes.map((c) => ({
       game: c.game,
       title: c.code,
-      detail: [c.reward, c.end ? clock(c.end) + ' 截止' : '截止时间未公布'].filter(Boolean).join(' · '),
+      detail: [
+        c.source,
+        c.reward,
+        c.category === 'permanent' ? '常驻兑换码' : c.end ? clock(c.end) + ' 截止' : '截止时间未公布',
+      ]
+        .filter(Boolean)
+        .join(' · '),
     })),
     ...p.schedule
       .filter((e) => !grouped.has(e.event.id))
@@ -200,20 +225,23 @@ const rows = computed(() => {
 })
 </script>
 <template>
-  <div class="briefing">
+  <div class="briefing" :class="{ previewing }">
     <section class="panel">
       <div class="bar">
         <h2><Clock3 />简报偏好</h2>
-        <small v-if="saved">{{
+        <small class="save-state" v-if="saved">{{
           dirty ? '有未保存的调整' : saved.revision ? '已保存' : '默认设置'
         }}</small>
+        <button ref="previewButton" v-if="settings" class="link preview-toggle" @click="togglePreview">
+          <Eye />预览简报
+        </button>
       </div>
       <p v-if="loading" role="status"><span class="spinner" />正在读取偏好…</p>
       <p v-if="failure" role="alert">
         {{ failure }} <button v-if="conflict || !saved" class="link" @click="load">重新读取</button>
       </p>
       <template v-if="settings">
-        <p>为账号下的助手设置相同的简报内容。每个助手只会看到授权范围内的游戏。</p>
+        <p class="scope">所有助手共用偏好，各自只能查看已授权的游戏。</p>
         <fieldset :disabled="saving || loading">
           <div class="times">
             <label>每日简报时间<input type="time" v-model="settings.time" required /></label>
@@ -239,15 +267,15 @@ const rows = computed(() => {
           </div>
           <small v-if="!valid" role="alert">请填写时间，并至少选择一项内容。</small>
           <label class="setting"
-            ><span>只提醒新增和变动<small>同一助手按计划查询时，跳过上次已列出的内容。</small></span>
+            ><span>只提醒新增和变动<small>定时查询时，跳过该助手上次已列出的内容。</small></span>
             <input type="checkbox" class="switch" v-model="settings.dedupe"
           /></label>
           <label class="setting"
-            ><span>没有内容时保持安静<small>助手收到空简报时跳过发送。</small></span>
+            ><span>没有内容时跳过发送</span>
             <input type="checkbox" class="switch" v-model="settings.skipEmpty"
           /></label>
         </fieldset>
-        <div class="bar save">
+        <div class="bar save" :class="{ dirty }">
           <button class="quiet" :disabled="!dirty || saving" @click="saved && apply(saved)">
             放弃调整
           </button>
@@ -262,12 +290,21 @@ const rows = computed(() => {
       </template>
     </section>
     <aside>
-      <section class="panel">
-        <div class="bar">
-          <h2><Sparkles />简报预览</h2>
-          <SelectMenu v-if="clients.length > 1" label="预览连接" :options="clients" v-model="grant" />
-          <button class="quiet" :disabled="reading" @click="retry++"><RefreshCw />刷新</button>
+      <button ref="backButton" class="link preview-toggle" @click="togglePreview">
+        <ArrowLeft />返回简报偏好
+      </button>
+      <section class="panel preview-panel">
+        <div class="preview-heading">
+          <div class="bar">
+            <h2><Sparkles />简报预览</h2>
+            <button :disabled="reading" @click="retry++"><RefreshCw />刷新</button>
+          </div>
+          <div v-if="settings" class="preview-time">
+            <strong>{{ settings.time || '—' }}</strong>
+            {{ settings.timezone === 'Asia/Shanghai' ? '北京时间' : settings.timezone }}
+          </div>
         </div>
+        <SelectMenu v-if="clients.length > 1" label="预览连接" :options="clients" v-model="grant" />
         <p>
           {{ using ? using.name + ' · ' + using.games.map(shortName).join('、') : '当前账号 · 全部订阅'
           }}<br />按当前时间预览，保留重复内容，不改变已读状态。
@@ -278,8 +315,8 @@ const rows = computed(() => {
           </div>
           <div v-else-if="previewError" role="alert">{{ previewError }}</div>
           <template v-else-if="preview && settings">
-            <div class="preview-title">
-              <img src="/mark.svg" alt="" />Gentian · {{ settings.time }} 简报
+            <div class="bar" v-if="rows.length">
+              <b>{{ rangeLabel }}</b><small>共 {{ rows.length }} 项</small>
             </div>
             <div class="placeholder" v-if="!rows.length">
               {{
@@ -332,6 +369,9 @@ const rows = computed(() => {
   </div>
 </template>
 <style scoped>
+.preview-toggle {
+  display: none;
+}
 .briefing {
   display: grid;
   grid-template-columns: 1.08fr 1fr;
@@ -342,20 +382,20 @@ const rows = computed(() => {
   min-width: 0;
 }
 section {
-  padding: 24px;
+  --pad: 22px;
+  padding: var(--pad);
   overflow-wrap: anywhere;
 }
-h2,
-.preview-title {
+h2 {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 650;
   margin: 0;
 }
-h2 svg,
-.preview-title {
+h2 svg {
   color: var(--accent);
+  margin-right: 0;
 }
 fieldset {
   margin: 0;
@@ -401,21 +441,21 @@ p {
 }
 .topics {
   display: flex;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: wrap;
   margin: 10px 0;
 }
 .topics label {
   margin: 0;
   display: flex;
-  gap: 7px;
+  gap: 6px;
   align-items: center;
   font-size: 13px;
   background: var(--soft);
   border: 1px solid transparent;
   border-radius: 10px;
   cursor: pointer;
-  padding: 8px 11px;
+  padding: 8px 7px;
   color: var(--text);
 }
 .topics label:has(:checked) {
@@ -423,13 +463,13 @@ p {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--fill) 26%, transparent);
 }
+.briefing .setting {
+  padding: 12px 0;
+}
 .save {
-  margin-top: 24px;
+  margin-top: 8px;
   border-top: 1px solid var(--line);
   padding-top: 18px;
-}
-.job {
-  margin-top: 20px;
 }
 .job details {
   font-size: 13px;
@@ -439,19 +479,44 @@ p {
 summary {
   cursor: pointer;
 }
+.preview-panel {
+  overflow: hidden;
+}
+.preview-heading {
+  margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 16px;
+  padding: 10px var(--pad) 14px;
+  background:
+    linear-gradient(90deg, #151e55 2%, #151e5540),
+    url('/horizon.svg') right center / cover;
+  color: white;
+  font-size: 13px;
+}
+.preview-heading h2,
+.preview-heading svg,
+.preview-heading button {
+  color: inherit;
+  font-size: 14px;
+}
+.preview-heading button {
+  min-height: 40px;
+}
+.preview-time {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.preview-time strong {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
 .sample {
-  border-radius: 14px;
-  background: var(--soft);
-  padding: 17px;
   font-size: 13px;
 }
 .placeholder {
   padding: 20px 0;
   text-align: center;
   color: var(--muted);
-}
-.preview-title img {
-  width: 24px;
 }
 .expand {
   width: 100%;
@@ -486,19 +551,45 @@ summary {
 aside .bar {
   flex-wrap: wrap;
 }
-aside .bar :deep(.select-menu) {
-  max-width: 44%;
-}
-@container (max-width: 800px) {
+@container (max-width: 700px) {
   .briefing {
-    grid-template-columns: 1fr;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
   }
+  .briefing.previewing > section,
+  .briefing:not(.previewing) > aside,
+  .save-state {
+    display: none;
+  }
+  .preview-toggle {
+    display: inline-flex;
+    justify-self: start;
+    min-height: 44px;
+    font-size: 13px;
+  }
+  aside .preview-toggle {
+    margin-bottom: -12px;
+  }
+  .save button {
+    min-height: 44px;
+  }
+  .scope {
+    margin: 2px 0 10px;
+  }
+  .save.dirty {
+    position: sticky;
+    bottom: 0;
+    background: var(--paper);
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    margin-bottom: -10px;
+    z-index: 1;
+  }
+  fieldset > * {
+    scroll-margin-bottom: 80px;
+  }
+}
+@container (max-width: 830px) {
   section {
-    padding: 16px;
-  }
-  .job {
-    margin-top: 16px;
+    --pad: 16px;
   }
   .times {
     grid-template-columns: 1fr 1.3fr;
@@ -508,7 +599,26 @@ aside .bar :deep(.select-menu) {
     padding: 6px;
   }
   .topics label {
-    padding: 8px;
+    padding: 9px 6px;
+    font-size: 12.5px;
+  }
+  .topics {
+    gap: 6px;
+  }
+  .horizon {
+    margin: 14px 0;
+    padding-top: 14px;
+  }
+  .save {
+    padding-top: 12px;
+  }
+}
+@container (max-width: 335px) {
+  .times {
+    grid-template-columns: 1fr;
+  }
+  .save button {
+    padding-inline: 10px;
   }
 }
 </style>

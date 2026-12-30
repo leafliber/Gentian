@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from '@lucide/vue'
-import { alertText, busy, closePanel, error, undoAction, undoToast } from './store'
+import { busy, closePanel } from './store'
 import type { panelFor } from './panels'
-import AccountSettings from './AccountSettings.vue'
-import AssistantPage from './AssistantPage.vue'
-import SubscriptionCalendar from './SubscriptionCalendar.vue'
 import Setup from './Setup.vue'
-import TaskPage from './TaskPage.vue'
 
 defineProps<{ panel: NonNullable<ReturnType<typeof panelFor>>; now: number }>()
 const dialog = ref<HTMLDialogElement>()
@@ -20,7 +16,7 @@ function dismiss() {
 
 <template>
   <dialog
-    class="drawer"
+    class="game-dialog"
     ref="dialog"
     aria-labelledby="panel-title"
     @cancel.prevent="dismiss"
@@ -31,96 +27,92 @@ function dismiss() {
         <h2 id="panel-title">{{ panel.title }}</h2>
         <button class="quiet" :disabled="busy" aria-label="关闭" @click="dismiss"><X /></button>
       </header>
-      <div class="content" :class="{ editor: panel.kind === 'game' }">
-        <AssistantPage v-if="panel.kind === 'ai'" embedded />
-        <SubscriptionCalendar v-else-if="panel.kind === 'calendar'" embedded />
-        <TaskPage v-else-if="panel.kind === 'tasks'" embedded />
-        <Setup v-else-if="panel.kind === 'game'" :now="now" :embedded-search="panel.search" />
-        <AccountSettings v-else :section="panel.kind" />
-      </div>
-      <div v-if="error && panel.kind !== 'game'" class="error bar" role="alert">
-        {{ error }}<button class="quiet" aria-label="关闭错误提示" @click="error = ''"><X /></button>
-      </div>
-      <div v-if="alertText" class="success" role="status">
-        {{ alertText }}<button v-if="undoAction" :disabled="busy" @click="undoToast">撤销</button>
+      <div class="content">
+        <Setup :key="panel.route" :now="now" :embedded-search="panel.search" />
       </div>
     </section>
   </dialog>
 </template>
 
 <style scoped>
-:global(html:has(dialog.drawer[open])) {
+:global(html:has(dialog.game-dialog[open])) {
   overflow: hidden;
 }
-.drawer {
-  width: min(520px, 100%);
+.game-dialog {
+  --pad: 22px;
+  --limit: calc(100dvh - 48px);
+  width: min(980px, calc(100% - 48px));
   max-width: 100%;
-  height: 100dvh;
-  max-height: 100dvh;
-  margin: 0 0 0 auto;
+  max-height: var(--limit);
+  margin: auto;
   border: 0;
-  border-radius: 0;
+  border-radius: 22px;
   overflow: hidden;
-  box-shadow: -10px 0 42px #11163322;
+  box-shadow:
+    0 24px 80px #080e2940,
+    0 3px 12px #080e291f;
 }
-.drawer::backdrop {
-  background: #1017394a;
-  backdrop-filter: blur(2px);
+.game-dialog::backdrop {
+  background: #10173966;
+  backdrop-filter: blur(3px);
 }
-.drawer > section {
-  height: 100%;
+.game-dialog > section {
+  max-height: var(--limit);
   display: flex;
   flex-direction: column;
 }
 header {
   flex: none;
-  padding: 12px 20px 12px 24px;
+  padding: 12px var(--pad);
   border-bottom: 1px solid var(--line);
 }
 header h2 {
   font-size: 20px;
 }
 header .quiet {
-  width: 40px;
-  min-height: 40px;
+  width: 42px;
+  min-height: 42px;
   border-radius: 50%;
   background: var(--soft);
 }
 .content {
-  --pad: 24px;
-  flex: 1;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: var(--pad) var(--pad) max(var(--pad), env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--bg);
   overflow-wrap: anywhere;
 }
-.content.editor {
-  padding: 0;
-}
-.content.editor > :deep(.empty) {
+.content > :deep(.empty) {
   margin: var(--pad);
+  overflow: auto;
 }
-.drawer .success,
-.drawer .error {
-  margin: 0 16px max(14px, env(safe-area-inset-bottom));
-  flex: none;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 560px) {
-  header {
-    padding: 10px 15px;
+@media (max-width: 755px), (max-height: 500px) {
+  .game-dialog {
+    --limit: 100dvh;
+    --pad: 15px;
+    width: 100%;
+    height: var(--limit);
+    border-radius: 0;
   }
-  .content {
-    --pad: 16px;
+  .game-dialog > section {
+    height: 100%;
+  }
+  header {
+    padding-block: max(8px, env(safe-area-inset-top)) 8px;
+  }
+  header .quiet {
+    width: 44px;
+    min-height: 44px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .drawer[open] {
+  .game-dialog[open] {
     animation: enter 0.18s ease-out;
   }
   @keyframes enter {
     from {
-      transform: translateX(30px);
+      transform: scale(0.985);
       opacity: 0.7;
     }
   }

@@ -1,28 +1,47 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { accountPages, canOverlay, panelFor } from '../src/panels.ts'
+import { canOverlay, panelFor, settingFor, settingsPath } from '../src/panels.ts'
 import { calendarPage, gameSetup, gameCodesSetup, dropSetup, newSubscription } from '../src/setup.ts'
 
-test('profile entries reuse the existing subscription URLs', () => {
+test('settings sections have their own URLs and never open in a dialog', () => {
   const routes = {
+    games: '/subscriptions?tab=games',
+    tasks: '/subscriptions/tasks?edit=1',
     channels: '/subscriptions?tab=channels',
     calendar: calendarPage,
     ai: '/subscriptions/ai',
     keys: '/subscriptions?tab=keys',
   }
   for (const [kind, route] of Object.entries(routes)) {
-    assert.equal(accountPages[kind].path, route)
-    assert.equal(panelFor(route).kind, kind)
+    assert.equal(settingsPath(kind), route)
+    const { pathname, search } = new URL(route, 'https://example.org')
+    assert.equal(settingFor(pathname, search), kind)
+    assert.equal(panelFor(route), undefined)
+    assert.ok(canOverlay(pathname, search))
   }
-  assert.equal(panelFor('/subscriptions/ai?tab=briefing').search, '?tab=briefing')
+  assert.equal(settingsPath('ai', true), '/subscriptions/ai?tab=briefing')
+  assert.equal(settingFor('/subscriptions/ai', '?tab=briefing'), 'ai')
+  assert.equal(settingFor('/subscriptions/ai', '?example=weekly'), 'ai')
+  assert.equal(settingFor('/subscriptions/tasks', '?game=ys'), 'tasks')
+  assert.equal(settingFor('/subscriptions', '?tab=channels&from=alerts'), 'channels')
 })
 
-test('game and task panels keep dedicated code, reminder and login flows on their own pages', () => {
+test('the dashboard, followed events and current tasks stay outside settings', () => {
+  assert.equal(settingFor('/subscriptions', ''), undefined)
+  assert.equal(settingFor('/subscriptions', '?tab=alerts'), undefined)
+  assert.equal(settingFor('/subscriptions/tasks', ''), undefined)
+  assert.equal(settingFor('/subscriptions/new', '?game=ys'), undefined)
+  assert.equal(settingFor('/calendar', '?tab=games'), undefined)
+})
+
+test('only adding and editing games use the game dialog', () => {
   assert.equal(panelFor(newSubscription).title, '添加游戏')
   assert.equal(panelFor(gameSetup('ys'), {}).title, '添加游戏')
   assert.equal(panelFor(gameSetup('ys'), { ys: {} }).title, '编辑订阅')
-  assert.equal(panelFor('/subscriptions/tasks?edit=1').kind, 'tasks')
+  assert.equal(panelFor(gameSetup('ys')).search, '?game=ys')
   for (const route of [
+    '/subscriptions/ai?tab=briefing',
+    '/subscriptions/tasks?game=ys',
     '/subscriptions/login',
     '/subscriptions?tab=alerts',
     newSubscription + '?calendar=1',
@@ -33,13 +52,12 @@ test('game and task panels keep dedicated code, reminder and login flows on thei
     assert.equal(panelFor(route), undefined)
 })
 
-test('panels can retain browse filters but do not overlay other drafts or authorization screens', () => {
+test('game dialogs retain browse filters and leave dedicated setup and authorization screens alone', () => {
   assert.ok(canOverlay('/calendar', '?view=timeline&game=ys'))
   assert.ok(canOverlay('/subscriptions', '?tab=alerts&filter=single'))
   assert.ok(canOverlay('/subscriptions/tasks', ''))
-  assert.ok(!canOverlay('/subscriptions/tasks', '?edit=1'))
-  assert.ok(!canOverlay('/subscriptions/tasks', '?game=ys'))
-  assert.ok(!canOverlay('/subscriptions/ai', '?tab=briefing'))
+  assert.ok(canOverlay('/subscriptions/tasks', '?game=ys'))
+  assert.ok(canOverlay('/subscriptions/ai', '?tab=briefing'))
   assert.ok(!canOverlay(newSubscription, ''))
   assert.ok(!canOverlay('/oauth/authorize', ''))
 })

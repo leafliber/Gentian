@@ -5,6 +5,7 @@ import SubscriptionPanel from './SubscriptionPanel.vue'
 import { panelFor } from './panels'
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import {
+  ArrowLeft,
   ArrowRight,
   Bell,
   CalendarDays,
@@ -49,6 +50,7 @@ import {
   toggleMuted,
   availableGames,
   go,
+  setting,
   tab,
   modal,
   busy,
@@ -100,9 +102,15 @@ import Setup from './Setup.vue'
 import AssistantPage from './AssistantPage.vue'
 import AssistantReview from './AssistantReview.vue'
 import Login from './Login.vue'
-import SubscriptionCalendar from './SubscriptionCalendar.vue'
 
 const subscriptions = computed(() => page.value.startsWith('/subscriptions'))
+const inSettings = computed(() => !!me.value?.id && !!setting.value)
+const returnPath = computed(() => {
+  const from = new URLSearchParams(routeSearch.value).get('from')
+  if (from === 'alerts') return '/subscriptions?tab=alerts'
+  if (from === 'tasks') return '/subscriptions/tasks'
+  return '/subscriptions'
+})
 const access = computed(() => page.value === loginPage || (page.value === calendarPage && !me.value?.id))
 const managing = computed(
   () =>
@@ -110,7 +118,7 @@ const managing = computed(
     !!me.value?.id,
 )
 const isSetup = computed(() => page.value === newSubscription)
-watch([me, page], () => {
+watch([me, page, tab], () => {
   if (
     page.value === '/subscriptions' &&
     me.value &&
@@ -312,6 +320,15 @@ function shortcut(e: KeyboardEvent) {
 function back() {
   const route = location.pathname + location.search
   const base = page.value + routeSearch.value
+  // Forward reopens the editor without leaving the page or its draft.
+  if (!panel.value && me.value?.id && history.state?.panelFrom === base) {
+    const next = panelFor(route, me.value.prefs.games)
+    if (next) {
+      error.value = ''
+      panel.value = next
+      return
+    }
+  }
   if (!canLeave(route)) {
     if (panel.value) history.pushState({ panelFrom: base }, '', panel.value.route)
     else history.pushState(null, '', base)
@@ -321,13 +338,6 @@ function back() {
   if (panel.value && route === base) {
     panel.value = undefined
     return
-  }
-  if (me.value?.id && history.state?.panelFrom === base) {
-    const next = panelFor(route, me.value.prefs.games)
-    if (next) {
-      panel.value = next
-      return
-    }
   }
   syncLocation()
   finding.value = false
@@ -455,7 +465,8 @@ function closeSearch() {
   <header class="top">
     <div class="wrap head">
       <a class="logo" href="/" @click.prevent="navigate('/')"><img src="/mark.svg" alt="" />Gentian</a>
-      <nav>
+      <span v-if="inSettings" class="settings-label">设置中心</span>
+      <nav v-else>
         <a
           v-for="(v, k) in routes"
           :href="k"
@@ -471,11 +482,14 @@ function closeSearch() {
         >
       </nav>
       <div class="head-tools">
-        <button class="search" aria-label="搜索游戏或活动" @click="focusSearch">
+        <button v-if="inSettings" class="quiet settings-back" :disabled="busy" @click="go(returnPath)">
+          <ArrowLeft />返回我的订阅
+        </button>
+        <button v-else class="search" aria-label="搜索游戏或活动" @click="focusSearch">
           <Search /><span>搜索游戏、活动</span><kbd>⌘ K</kbd>
         </button>
         <button
-          v-if="!isSetup && !access && !managing && (!me?.id || availableGames.length)"
+          v-if="!inSettings && !isSetup && !access && !managing && (!me?.id || availableGames.length)"
           class="primary create"
           :disabled="busy"
           aria-label="添加订阅"
@@ -643,7 +657,6 @@ function closeSearch() {
       </section>
       <Setup v-else-if="isSetup" :key="page + routeSearch + accountEpoch" :now="time" />
       <AccountAccess v-else-if="access" :key="page + routeSearch + accountEpoch" />
-      <SubscriptionCalendar v-else-if="page === calendarPage" :key="me.id" />
       <Mine v-else :key="me.id" :now="time" :alerts="alerts" @detail="detail" @remind="remind" />
     </template>
     <div v-if="page === '/' && finding" class="layout feed full">
@@ -896,6 +909,27 @@ function closeSearch() {
 </template>
 
 <style scoped>
+.settings-label {
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+  font-weight: 580;
+  color: var(--text);
+}
+.settings-back {
+  min-height: 44px;
+}
+main:has(.settings-center .actions-row, .briefing .save.dirty) ~ .toast {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+@media (max-width: 560px) {
+  .settings-label {
+    display: none;
+  }
+  .settings-back {
+    font-size: 13px;
+    gap: 4px;
+  }
+}
 .detail-notices {
   padding: 12px 16px;
   background: var(--soft);

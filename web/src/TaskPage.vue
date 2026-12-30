@@ -1,34 +1,34 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { BellRing, CalendarPlus, Check, Clock3, SlidersHorizontal } from '@lucide/vue'
-import { api, errMessage, type Cycle, dateLabel } from './api'
+import { api, errMessage, type Cycle, type Prefs, dateLabel } from './api'
 import {
   activeChannels,
   busy,
   error,
   games,
   go,
-  openPanel,
-  closePanel,
   me,
+  panel,
   prefs,
   logo,
   run,
   savePrefs,
+  setting,
   shortName,
   toast,
   routeSearch,
   useDraft,
 } from './store'
 import { cycleReset, routineDefaults, weekdays, setTasks } from './tasks'
+import { settingsPath } from './panels'
+import { newSubscription } from './setup'
 import TaskList from './TaskList.vue'
 import TaskClock from './TaskClock.vue'
 import SelectMenu from './SelectMenu.vue'
 
-const props = defineProps<{ embedded?: boolean }>()
-const params = computed(() => new URLSearchParams(props.embedded ? '' : routeSearch.value))
-const focusGame = computed(() => params.value.get('game') || '')
-const editing = computed(() => props.embedded || params.value.get('edit') === '1' || !!focusGame.value)
+const focusGame = computed(() => new URLSearchParams(routeSearch.value).get('game') || '')
+const editing = computed(() => setting.value === 'tasks')
 const cycles = ref<Cycle[]>([]),
   failure = ref(''),
   loading = ref(false)
@@ -58,7 +58,9 @@ const zones = computed(() =>
   ].map((value) => ({ value, label: value === 'Asia/Shanghai' ? '北京时间' : value })),
 )
 const pendingRules = computed(() => cycles.value.some((c) => c.source === '个人清单'))
-const snapshot = () => JSON.stringify([selected.value, routine.value])
+const taskSelection = (p: Prefs) =>
+  Object.fromEntries(games.value.map(({ id }) => [id, { ...p.games[id]?.tasks }]))
+const snapshot = (tasks = selected.value, defaults = routine.value) => JSON.stringify([tasks, defaults])
 const dirty = computed(() => !!original.value && original.value !== snapshot())
 useDraft(() => editing.value && dirty.value, '周期任务')
 const stale = computed(() => !!original.value && ver.value !== me.value?.revision)
@@ -95,9 +97,8 @@ async function init() {
     if (seq !== request) return
     cycles.value = catalog
     const p = prefs()
-    selected.value = {}
+    selected.value = taskSelection(p)
     extra.value = focusGame.value
-    for (const g of games.value) selected.value[g.id] = { ...p.games[g.id]?.tasks }
     routine.value = routineDefaults(p.routine)
     original.value = snapshot()
     ver.value = me.value?.revision
@@ -115,6 +116,27 @@ watch(
   },
   { immediate: true },
 )
+watch(
+  [() => me.value?.revision, () => me.value?.prefs],
+  ([revision, current], [previousRevision, previous]) => {
+    if (!stale.value || !editing.value || loading.value || !current || !previous) return
+    if (!dirty.value) return void init()
+    if (panel.value?.route !== newSubscription || ver.value !== previousRevision) return
+
+    // Adding a game can also add tasks. Keep this draft only when the rest of
+    // the task settings still match its saved baseline.
+    const added = Object.keys(current.games).filter((id) => !previous.games[id])
+    if (!added.length) return
+    const latest = taskSelection(current)
+    const baseline = { ...latest }
+    for (const id of added) baseline[id] = {}
+    const defaults = routineDefaults(current.routine)
+    if (snapshot(baseline, defaults) !== original.value) return
+    for (const id of added) selected.value[id] = { ...latest[id], ...selected.value[id] }
+    original.value = snapshot(latest, defaults)
+    ver.value = revision
+  },
+)
 function reload() {
   if (!dirty.value || confirm('载入最新设置会放弃当前修改，继续吗？')) void init()
 }
@@ -127,8 +149,7 @@ function save() {
     await savePrefs(p, p.routine.calendar && count.value > 0 && !me.value?.calendar)
     ver.value = me.value?.revision
     original.value = snapshot()
-    if (props.embedded) closePanel()
-    else go('/subscriptions/tasks', true)
+    go('/subscriptions/tasks', true)
     toast('周期任务已保存')
   })
 }
@@ -139,7 +160,7 @@ function save() {
       <div>
         <h2>日常与周常</h2>
       </div>
-      <button class="outline" :disabled="busy" @click="openPanel('/subscriptions/tasks?edit=1')">
+      <button class="outline" :disabled="busy" @click="go(settingsPath('tasks'))">
         <SlidersHorizontal />管理任务
       </button>
     </div>
@@ -149,11 +170,9 @@ function save() {
     </div>
   </div>
   <div v-else class="task-form">
-    <div v-if="!embedded" class="bar task-intro">
-      <div>
-        <h2>管理周期任务</h2>
-      </div>
-      <button class="quiet" @click="go('/subscriptions/tasks')">返回本期清单</button>
+    <div class="bar task-intro">
+      <h1>管理周期任务</h1>
+      <button class="quiet" :disabled="busy" @click="go('/subscriptions/tasks')">本期清单</button>
     </div>
     <div class="two-panels">
       <section class="panel task-editor" :inert="busy">

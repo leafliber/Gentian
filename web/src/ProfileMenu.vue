@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { BellRing, Bot, CalendarSync, ChevronDown, ChevronRight, LogOut, UserRound } from '@lucide/vue'
+import {
+  BellRing,
+  Bot,
+  CalendarSync,
+  ChevronDown,
+  ChevronRight,
+  LogOut,
+  Settings2,
+  UserRound,
+} from '@lucide/vue'
 import type { User } from './api'
-import { accountPages } from './panels'
-import { activeChannels, busy, logout, openPanel, page, panel, routeSearch, run } from './store'
+import { accountPages, settingsPath } from './panels'
+import { activeChannels, busy, logout, go, page, panel, routeSearch, run } from './store'
 
 const props = defineProps<{ user: User }>()
 const root = ref<HTMLElement>()
@@ -22,7 +31,12 @@ const entries = computed(() => [
         : '未开启',
   },
   { ...accountPages.calendar, icon: CalendarSync, status: props.user.calendar ? '已生成' : '未生成' },
-  { ...accountPages.ai, icon: Bot, status: props.user.assistantConnected ? '已连接' : '未连接' },
+  {
+    ...accountPages.ai,
+    path: settingsPath('ai', props.user.assistantConnected),
+    icon: Bot,
+    status: props.user.assistantConnected ? '已连接' : '未连接',
+  },
 ])
 function dismiss() {
   expanded.value = false
@@ -33,7 +47,7 @@ function outside(event: Event) {
 }
 function choose(path: string) {
   dismiss()
-  openPanel(path)
+  go(path)
 }
 function signOut() {
   dismiss()
@@ -78,6 +92,9 @@ onUnmounted(() => {
           ><small>{{ user.email || '订阅账号 ' + user.id.slice(0, 7) }}</small></span
         >
       </div>
+      <button :disabled="busy" @click="choose(settingsPath('games'))">
+        <Settings2 />设置中心<ChevronRight class="tail" />
+      </button>
       <div role="group" aria-label="接收与服务" class="services">
         <small>接收与服务</small>
         <button v-for="item in entries" :key="item.path" :disabled="busy" @click="choose(item.path)">

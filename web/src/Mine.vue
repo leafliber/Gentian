@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, provide } from 'vue'
 import {
-  ArrowLeft,
   ArrowRight,
   BellOff,
   BellRing,
@@ -12,6 +11,7 @@ import {
   Gamepad2,
   ListChecks,
   Plus,
+  Settings2,
 } from '@lucide/vue'
 import { eventTitle, labels, period, type Item } from './api'
 import {
@@ -34,17 +34,21 @@ import {
   run,
   savePrefs,
   sources,
+  setting,
   tab,
   toast,
 } from './store'
 import { dropSetup, gameSetup, newSubscription } from './setup'
-import { codeSummary } from './codes'
+import { settingsPath } from './panels'
+import { codeSummary, gameCodeSummary } from './codes'
 import { taskCount, taskName } from './tasks'
 import { eventOverride, localReminder, reminderPlan, ruleTime } from './subscriptions'
 import { taskFeed, useTaskFeed } from './taskFeed'
 import AssistantPage from './AssistantPage.vue'
 import TaskPage from './TaskPage.vue'
 import AccountSettings from './AccountSettings.vue'
+import SubscriptionCalendar from './SubscriptionCalendar.vue'
+import SettingsCenter from './SettingsCenter.vue'
 import FollowedSchedule from './FollowedSchedule.vue'
 
 const props = defineProps<{ now: number; alerts: Item[] }>()
@@ -65,7 +69,7 @@ const excluded = computed(() =>
   ),
 )
 const starter = computed(() => !rules.value.length && !shows.value.length && !singles.value.length)
-const tasks = useTaskFeed(true, () => ['manage', 'alerts', 'tasks'].includes(tab.value))
+const tasks = useTaskFeed(true, () => !setting.value)
 provide(taskFeed, tasks)
 const byDrop = computed(() => new Map(drops.value.map((d) => [d.id, d])))
 const plans = computed(
@@ -159,23 +163,38 @@ function restoreShow(id: string) {
 </script>
 
 <template>
-  <template v-if="me?.id">
-    <AccountSettings v-if="tab === 'keys' || tab === 'channels'" />
-    <template v-else-if="tab === 'ai'">
-      <button class="quiet return" @click="go('/subscriptions')"><ArrowLeft />返回我的订阅</button>
-      <AssistantPage />
-    </template>
+  <component v-if="me?.id" :is="setting ? SettingsCenter : 'div'">
+    <AccountSettings v-if="setting === 'keys' || setting === 'channels'" />
+    <SubscriptionCalendar v-else-if="setting === 'calendar'" />
+    <AssistantPage v-else-if="setting === 'ai'" />
+    <TaskPage v-else-if="setting === 'tasks'" />
     <div v-else class="mine">
-      <div class="bar center-head">
-        <h1>我的订阅</h1>
+      <div v-if="setting === 'games'" class="bar games-title">
+        <h1>我的游戏</h1>
         <button
-          v-if="availableGames.length && !(starter && tab === 'manage')"
-          class="primary"
+          v-if="availableGames.length && !starter"
+          class="primary add-mobile"
           :disabled="busy"
           @click="openPanel(newSubscription)"
         >
           <Plus />添加游戏
         </button>
+      </div>
+      <div v-else class="bar center-head">
+        <h1>我的订阅</h1>
+        <div class="head-actions">
+          <button class="outline" :disabled="busy" @click="go(settingsPath('games'))">
+            <Settings2 />设置中心
+          </button>
+          <button
+            v-if="availableGames.length && !(starter && tab === 'manage')"
+            class="primary"
+            :disabled="busy"
+            @click="openPanel(newSubscription)"
+          >
+            <Plus />添加游戏
+          </button>
+        </div>
         <div class="reminders" v-if="!starter || tab !== 'manage' || me.notificationsPaused">
           <button v-if="next" class="next" :title="next.text" @click="showNext">
             <BellRing /><span
@@ -189,7 +208,7 @@ function restoreShow(id: string) {
           <small v-if="activeChannels && me.prefs.email && !me.smtp">邮件服务暂不可用，已保留设置</small>
         </div>
       </div>
-      <nav class="tabs" aria-label="我的订阅">
+      <nav v-if="!setting" class="tabs" aria-label="我的订阅">
         <button
           v-for="t in tabs"
           :key="t.key"
@@ -227,7 +246,7 @@ function restoreShow(id: string) {
           <button v-if="starter" class="primary" :disabled="busy" @click="openPanel(newSubscription)">
             <Plus />选择游戏
           </button>
-          <button class="link" :disabled="busy" @click="openPanel('/subscriptions/tasks?edit=1')">
+          <button class="link" :disabled="busy" @click="go(settingsPath('tasks'))">
             只关注日常和周常<ArrowRight />
           </button>
         </section>
@@ -241,13 +260,14 @@ function restoreShow(id: string) {
               <div v-if="rule.types.length">
                 <p>{{ rule.types.map((k) => labels[k]).join('、') }}</p>
                 <small><Clock3 />{{ ruleTime(rule) }}</small>
+                <small v-if="gameCodeSummary(rule)">{{ gameCodeSummary(rule) }}</small>
               </div>
               <div v-else>
-                <p>{{ taskCount(rule) ? '周期任务' : '前瞻兑换码' }}</p>
+                <p>{{ taskCount(rule) ? '周期任务' : '兑换码' }}</p>
                 <small v-if="taskCount(rule)">{{
                   Object.keys(rule.tasks!).map(taskName).join('、')
                 }}</small>
-                <small v-if="rule.codes">{{ codeSummary(rule.codes) }}</small>
+                <small v-if="gameCodeSummary(rule)">{{ gameCodeSummary(rule) }}</small>
               </div>
               <button
                 class="outline edit"
@@ -283,12 +303,45 @@ function restoreShow(id: string) {
         </section>
       </template>
     </div>
-  </template>
+  </component>
 </template>
 
 <style scoped>
-.return {
-  margin-bottom: 14px;
+.head-actions {
+  display: flex;
+  gap: 10px;
+}
+.games-title {
+  margin-bottom: 20px;
+}
+.add-mobile {
+  display: none;
+}
+@media (max-width: 920px) {
+  .add-mobile {
+    display: inline-flex;
+  }
+}
+@media (max-width: 520px) {
+  .head-actions {
+    gap: 6px;
+  }
+  .head-actions button.outline,
+  .head-actions button.primary,
+  .add-mobile {
+    min-height: 44px;
+    font-size: 13px;
+    padding: 0 10px;
+    gap: 5px;
+  }
+}
+@media (max-width: 375px) {
+  .head-actions svg {
+    display: none;
+  }
+  .center-head h1 {
+    font-size: 21px;
+  }
 }
 .center-head {
   display: grid;
@@ -503,7 +556,8 @@ function restoreShow(id: string) {
     display: none;
   }
   .edit {
-    width: 38px;
+    width: 44px;
+    min-height: 44px;
     padding: 0;
   }
   .game-info {
