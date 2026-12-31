@@ -8,6 +8,7 @@ import {
   setCompletion,
   showDrop,
   pendingCodes,
+  homeCodes,
   phase,
   actionable,
   homeDeadlines,
@@ -90,6 +91,36 @@ test('only available and unmarked codes appear on the homepage in expiry order',
     ['c', 'later'],
   )
   assert.equal(pendingCodes(drops, { a: true, c: true, later: true }, now).length, 0)
+})
+
+test('the guest homepage only shows pending livestream codes without changing the shared list', () => {
+  const drop = (id, end, category) => ({ id, end, category, anchor: now / 1000, codes: [{ id }] })
+  const drops = [
+    drop('permanent', '', 'permanent'),
+    drop('welfare', '2026-12-29T13:00:00', 'welfare'),
+    drop('expired', '2026-12-29T12:00:00'),
+    drop('later', '2026-12-31'),
+    {
+      ...drop('sooner', '2026-12-30'),
+      codes: [{ id: 'first' }, { id: 'withdrawn', revoked: true }, { id: 'second' }, { id: 'third' }],
+    },
+  ]
+  const pending = pendingCodes(drops, {}, now)
+  const ids = (codes) => codes.map(({ code }) => code.id)
+  assert.deepEqual(ids(homeCodes(pending, false)), ['first', 'second', 'third', 'later'])
+  assert.deepEqual(ids(homeCodes(pending, true)), [
+    'welfare',
+    'first',
+    'second',
+    'third',
+    'later',
+    'permanent',
+  ])
+  const marks = { first: true, second: true, third: true }
+  assert.deepEqual(ids(homeCodes(pendingCodes(drops, marks, now), false)), ['later'])
+  const marked = pendingCodes(drops, { ...marks, later: true }, now)
+  assert.deepEqual(homeCodes(marked, false), [])
+  assert.deepEqual(ids(marked), ['welfare', 'permanent'])
 })
 
 test('tasks require an active confirmed playable event and sort by real deadline', () => {

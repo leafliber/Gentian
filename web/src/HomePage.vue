@@ -2,14 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowRight,
-  Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
   Clock3,
-  Copy,
-  Gift,
   Plus,
   RefreshCw,
   Sparkles,
@@ -22,6 +19,7 @@ import {
   cluster,
   dayHeading,
   focusLabel,
+  homeCodes,
   homeDeadlines,
   todayFocus,
   type Change,
@@ -46,20 +44,18 @@ import {
   toast,
   useAssistantInvite,
 } from './store'
-import { codeExpiry, codePath, dropTitle, sourceLabel } from './codes'
 import { assistantInvitePath, weeklyExample } from './assistant'
 import { newSubscription } from './setup'
-import { useRedemption } from './redemption'
 import HeroCarousel from './HeroCarousel.vue'
 import TaskList from './TaskList.vue'
 import EventAction from './EventAction.vue'
 import DeadlineCards from './DeadlineCards.vue'
+import HomeCodeCards from './HomeCodeCards.vue'
 
 const props = defineProps<{ now: number; pending: ReturnType<typeof pendingCodes> }>()
 const emit = defineEmits<{ detail: [id: string]; choose: [id: string]; remind: [item: Item] }>()
 const slide = ref('')
-const { copy, mark, copied } = useRedemption()
-const ticket = computed(() => props.pending[0])
+const tickets = computed(() => homeCodes(props.pending, !!me.value?.id))
 const mine = computed(() => items.value.filter((e) => !me.value?.id || match(e)))
 const available = computed(() => mine.value.filter((e) => !completed(e)))
 const deadlines = computed(() =>
@@ -185,35 +181,6 @@ function markRead(ids: number[], seen = true) {
     <button class="link" @click="go('/calendar?scope=all')">先看看全部日历 <ArrowRight /></button>
   </section>
   <template v-else>
-    <section v-if="ticket" class="ticket panel">
-      <div class="ticket-caption">
-        <span class="gift"><Gift /></span>
-        <div>
-          <h3>
-            {{ shortName(ticket.drop.game) }} · {{ dropTitle(ticket.drop)
-            }}{{ ticket.drop.category ? '' : '兑换码' }}
-          </h3>
-          <small>{{ sourceLabel(ticket.drop) }} · {{ codeExpiry(ticket.drop, now) }}</small>
-        </div>
-      </div>
-      <div class="quickcode" :key="ticket.code.id">
-        <code>{{ ticket.code.value }}</code>
-        <button class="primary" @click="copy(ticket.code.id, ticket.code.value)">
-          <Check v-if="copied === ticket.code.id" /><Copy v-else />{{
-            copied === ticket.code.id ? '已复制' : '复制'
-          }}
-        </button>
-        <button class="link" :disabled="busy" @click="mark(ticket.code.id)">
-          <CircleCheck />标记已兑
-        </button>
-      </div>
-      <a
-        class="more-codes"
-        :href="codePath(ticket.drop.category)"
-        @click.prevent="go(codePath(ticket.drop.category))"
-        >查看兑换码 · {{ pending.length }} <ChevronRight
-      /></a>
-    </section>
     <section class="board" :class="{ single: !subscribedGames.length }">
       <HeroCarousel
         v-if="subscribedGames.length"
@@ -320,6 +287,7 @@ function markRead(ids: number[], seen = true) {
         </template>
       </aside>
     </section>
+    <HomeCodeCards v-if="tickets.length" class="home-codes" :tickets="tickets" />
     <DeadlineCards
       v-if="deadlines.length"
       class="home-deadlines"

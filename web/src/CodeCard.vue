@@ -17,6 +17,7 @@ import { dateLabel, type CodeDrop } from './api'
 import { busy, me, shortName, logo, cover, marks, go } from './store'
 import {
   codeState,
+  codeCountdownAt,
   codeDeadline,
   codeExpiry,
   codeSummary,
@@ -34,10 +35,7 @@ const state = computed(() => codeState(props.drop, props.now))
 const available = computed(() => state.value === '已公布')
 const codes = computed(() => props.drop.codes.filter((c) => !c.revoked))
 const remaining = computed(() => codes.value.filter((c) => !marks.value[c.id]))
-const until = computed(() => {
-  const end = props.drop.end
-  return available.value && !props.drop.conflict && end && end.length > 10 ? Date.parse(end) : 0
-})
+const until = computed(() => (available.value ? codeCountdownAt(props.drop) : null))
 function copyRemaining() {
   const values = remaining.value.map((c) => c.value)
   if (values.length) copy(props.drop.id, values.join('\n'), values.length)

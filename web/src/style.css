@@ -245,6 +245,53 @@ footer.wrap {
   justify-content: space-between;
   gap: 12px;
 }
+.section-heading {
+  min-height: 30px;
+  margin-bottom: 11px;
+}
+.section-heading h2 svg {
+  margin-bottom: 3px;
+}
+.section-heading :where(.quiet) {
+  font-size: 13px;
+  min-height: 30px;
+  color: var(--muted);
+}
+.section-heading .quiet svg {
+  width: 15px;
+}
+.tile-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 16px;
+}
+.tile-bottom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  width: 100%;
+  flex-wrap: wrap;
+}
+@media (max-width: 1060px) {
+  .tile-row {
+    gap: 12px;
+  }
+}
+@media (max-width: 850px) {
+  .tile-row {
+    display: flex;
+    overflow: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    padding: 3px;
+    margin: -3px;
+  }
+  .section-heading {
+    margin-bottom: 8px;
+  }
+}
 .head {
   height: 74px;
   gap: 18px;

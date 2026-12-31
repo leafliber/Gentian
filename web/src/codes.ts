@@ -60,6 +60,11 @@ function expiry(d: CodeDrop) {
   if (!d.end || d.conflict) return Infinity
   return d.end.length === 10 ? Date.parse(d.end + 'T00:00:00+08:00') + 86400000 : Date.parse(d.end)
 }
+export function codeCountdownAt(d: CodeDrop) {
+  if (d.category === 'permanent' || !d.end || d.end.length <= 10 || d.conflict) return null
+  const at = Date.parse(d.end)
+  return Number.isFinite(at) ? at : null
+}
 export function codeState(d: CodeDrop, now: number) {
   if (d.codes.length && d.codes.every((c) => c.revoked)) return '已撤回'
   const until = expiry(d)

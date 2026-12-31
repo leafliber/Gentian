@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   codeBoard,
+  codeCountdownAt,
   codeDeadline,
   codeState,
   codeExpiry,
@@ -34,6 +35,16 @@ test('deadline respects the declared precision and Beijing midnight', () => {
   assert.match(codeExpiry(timed, midnight - 50000), /剩余 1 分钟/)
   assert.equal(codeState(timed, midnight), '已过期')
   assert.match(codeExpiry({ ...active, conflict: true }, at), /核对/)
+})
+test('only confirmed times can drive the code countdown', () => {
+  const timed = { ...active, end: '2026-12-31T20:00:00+08:00' }
+  assert.equal(codeCountdownAt(timed), at + 86400000)
+  assert.equal(codeCountdownAt({ ...timed, category: 'welfare' }), at + 86400000)
+  assert.equal(codeCountdownAt({ ...timed, conflict: true }), null)
+  assert.equal(codeCountdownAt({ ...timed, category: 'permanent' }), null)
+  assert.equal(codeCountdownAt({ ...active, end: '2026-12-31' }), null)
+  assert.equal(codeCountdownAt({ ...active, end: 'invalid time' }), null)
+  assert.equal(codeCountdownAt(active), null)
 })
 test('existing subscriptions stay silent until explicitly enabled', () => {
   assert.equal(hasCodeRule(undefined), false)

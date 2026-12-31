@@ -40,6 +40,9 @@ export function showDrop(drop: CodeDrop, p?: Prefs) {
 export function pendingCodes(drops: CodeDrop[], marks: Record<string, boolean>, now: number) {
   return codeBoard(drops, marks, now).pending
 }
+export function homeCodes(pending: ReturnType<typeof pendingCodes>, signedIn: boolean) {
+  return signedIn ? pending : pending.filter(({ drop }) => (drop.category ?? 'live') === 'live')
+}
 
 export function phase(e: Item, all: Item[], now: number) {
   if (e.cancelled) return '已取消'
