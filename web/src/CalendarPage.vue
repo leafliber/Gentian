@@ -198,6 +198,7 @@ const flat = computed(() =>
 .lookup {
   margin: 0 0 0 auto;
   gap: 7px;
+  height: var(--select-height);
   color: var(--muted);
   border: 1px solid var(--line);
   background: var(--paper);
@@ -207,12 +208,18 @@ const flat = computed(() =>
   max-width: 230px;
   flex: 1 1 145px;
 }
+.lookup:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .lookup input {
   width: 100%;
+  height: 100%;
+  margin: 0;
   padding: 0;
-  height: 35px;
   min-width: 0;
   border: 0;
+  outline: none;
   background: none;
   color: var(--ink);
   font-size: 13px;
@@ -254,9 +261,6 @@ const flat = computed(() =>
     --select-height: 34px;
     --select-size: 12px;
     --select-pad: 9px;
-  }
-  .lookup input {
-    height: 32px;
   }
   .status {
     min-width: 102px;

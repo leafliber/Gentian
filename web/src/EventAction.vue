@@ -33,7 +33,13 @@ const label = computed(() =>
   <button
     v-if="finish || (!expired && !item.cancelled && !item.tentative)"
     class="event-action"
-    :class="{ compact: compact && !finish, finish, finished: done, chosen: followed && !finish }"
+    :class="{
+      compact: compact && !finish,
+      finish,
+      finished: done,
+      chosen: item.kind === 'code' && followed,
+      unfollow: item.kind !== 'code' && followed && !finish,
+    }"
     :title="label"
     :aria-label="label + ' ' + item.title"
     :aria-pressed="item.kind === 'code' ? undefined : finish ? done : followed"
@@ -43,9 +49,10 @@ const label = computed(() =>
   >
     <span class="spinner" v-if="saving" />
     <Gift v-else-if="item.kind === 'code'" />
-    <Undo2 v-else-if="done" /><Check v-else-if="finish" /> <BellOff v-else-if="followed" /><BellPlus
-      v-else
-    />
+    <Undo2 v-else-if="done" />
+    <Check v-else-if="finish" />
+    <BellPlus v-else-if="!followed" />
+    <BellOff v-else-if="compact" />
     <span v-if="finish" class="action-copy">
       <strong>{{ done ? '已完成' : label }}</strong>
       <small v-if="done">点击撤销</small>
@@ -62,19 +69,21 @@ const label = computed(() =>
   border-radius: 10px;
   padding: 0 9px;
   gap: 5px;
+  white-space: nowrap;
+}
+.event-action:not(.unfollow) {
   font-weight: 540;
   font-size: 13px;
   color: var(--text);
   border: 1px solid var(--line);
   background: var(--paper);
-  white-space: nowrap;
 }
 .event-action svg {
   width: 16px;
   height: 16px;
 }
 .event-action.chosen,
-.event-action:hover:not(:disabled) {
+.event-action:hover:not(:disabled, .unfollow) {
   color: var(--accent);
   background: var(--tint);
   border-color: transparent;
@@ -119,8 +128,10 @@ const label = computed(() =>
   outline-offset: 2px;
 }
 @media (max-width: 600px) {
-  .event-action {
+  .event-action:not(.unfollow) {
     font-size: 12px;
+  }
+  .event-action {
     gap: 4px;
     min-width: 61px;
     padding: 0 6px;

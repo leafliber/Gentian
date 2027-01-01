@@ -184,6 +184,18 @@ button.primary:hover:not(:disabled) {
   white-space: nowrap;
   min-height: 34px;
 }
+.unfollow {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  padding: 0 10px;
+  border-radius: 10px;
+}
+.unfollow:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--soft);
+}
 .link {
   color: var(--accent);
   min-height: 32px;
@@ -1054,6 +1066,9 @@ input[type='checkbox'].switch:checked {
   gap: 12px;
   justify-content: flex-end;
   margin-top: 20px;
+}
+.actions .unfollow {
+  min-height: 39px;
 }
 .finding {
   padding: 8px 16px;

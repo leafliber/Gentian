@@ -166,6 +166,7 @@ const count = (id: string) => items.value.filter((e) => e.game === id && relativ
 const detailDrop = computed(
   () => drops.value.find((d) => d.id === article.value?.event.drop) ?? article.value?.drop,
 )
+const detailFollowed = computed(() => article.value && match(article.value.event))
 const alerts = computed(() =>
   items.value.filter((e) => match(e) && !e.tentative && !expired(e) && !completed(e)),
 )
@@ -774,7 +775,7 @@ function closeSearch() {
           v-if="
             me?.id &&
             article.event.kind !== 'code' &&
-            match(article.event) &&
+            detailFollowed &&
             !expired(article.event) &&
             !article.event.tentative
           "
@@ -804,8 +805,7 @@ function closeSearch() {
             article.event.kind !== 'code' &&
             article.event.id !== article.event.drop &&
             me?.id &&
-            (completed(article.event) ||
-              (match(article.event) && actionable(article.event, items, time)))
+            (completed(article.event) || (detailFollowed && actionable(article.event, items, time)))
           "
           :aria-pressed="completed(article.event)"
           :disabled="busy"
@@ -880,14 +880,14 @@ function closeSearch() {
               !expired(article.event) &&
               !completed(article.event)
             "
-            :class="match(article.event) ? 'outline' : 'primary'"
+            :class="detailFollowed ? 'unfollow' : 'primary'"
             :disabled="busy"
             @click="remind(article.event)"
           >
-            <span v-if="reminders" class="spinner" /><Bell v-else />{{
+            <span v-if="reminders" class="spinner" /><Bell v-else-if="!detailFollowed" />{{
               reminders
                 ? '正在保存…'
-                : match(article.event)
+                : detailFollowed
                   ? '取消关注'
                   : dateOnly(article.event)
                     ? '关注日期'

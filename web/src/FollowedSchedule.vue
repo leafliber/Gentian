@@ -156,7 +156,7 @@ function timing(e: Item) {
         >
           恢复关注
         </button>
-        <button v-else class="quiet" :disabled="busy" @click="emit('remind', e)">取消关注</button>
+        <button v-else class="unfollow" :disabled="busy" @click="emit('remind', e)">取消关注</button>
       </div>
     </article>
     <button v-if="visible < list.length" class="outline wide" @click="visible += 12">
