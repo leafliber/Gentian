@@ -130,7 +130,7 @@ type changeJob struct {
 const pruneChangesSQL = `DELETE FROM change_outbox WHERE created<? OR EXISTS (
  SELECT 1 FROM deliveries d WHERE d.id=change_outbox.delivery AND (d.done=1 OR d.attempts>=3))`
 
-func (a *App) dispatchChanges(ctx context.Context, all []target, enqueue enqueueDelivery) {
+func (a *App) dispatchChanges(ctx context.Context, all []target, collect collectDelivery) {
 	// Coalesce a chain of edits into the latest schedule relative to the
 	// subscriber's last version. Retire exhausted jobs across restarts.
 	_, e := a.db.Exec(pruneChangesSQL, now()-86400)
@@ -167,10 +167,10 @@ func (a *App) dispatchChanges(ctx context.Context, all []target, enqueue enqueue
 			a.db.Exec("DELETE FROM change_outbox WHERE delivery=?", j.key)
 			continue
 		}
-		enqueue(t, j.key, func() { a.sendChange(ctx, t, j) })
+		collect(t, deliveryCandidate{key: j.key, prepare: func() *notification { return a.changeNotification(t, j) }})
 	}
 }
-func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
+func (a *App) changeNotification(t target, j changeJob) *notification {
 	var event, p string
 	var paused, pending bool
 	err := a.db.QueryRow(`SELECT e.body,a.prefs,EXISTS(SELECT 1 FROM paused_notifications WHERE uid=a.id),
@@ -178,17 +178,17 @@ func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
         JOIN events e ON e.id=o.event JOIN docs d ON d.id=e.doc
         WHERE o.delivery=? AND o.created>=unixepoch()-86400`, j.key).Scan(&event, &p, &paused, &pending)
 	if err != nil || pending {
-		return
+		return nil
 	}
 	var ev Event
 	var prefs Prefs
 	if json.Unmarshal([]byte(event), &ev) != nil || json.Unmarshal([]byte(p), &prefs) != nil {
-		return
+		return nil
 	}
 	if paused || !prefs.wantsChange(ev) || t.id == "email" && !prefs.Email ||
 		changeReason(j.ev, ev) != "" || !relevant(j.old, time.Now()) && !relevant(ev, time.Now()) {
 		a.db.Exec("DELETE FROM change_outbox WHERE delivery=?", j.key)
-		return
+		return nil
 	}
 	reason := changeReason(j.old, ev)
 	body := "现为 " + timeLabel(ev)
@@ -197,10 +197,12 @@ func (a *App) sendChange(ctx context.Context, t target, j changeJob) {
 	}
 	body += "（北京时间）"
 	title := findGame(ev.Game).Name + " · " + scheduleTitle(ev.Kind, ev.Title)
-	a.deliver(ctx, t, j.key, notification{
+	return &notification{
 		path: eventPath(ev.ID), title: reason + " · " + title, body: body,
 		email: func() mailContent { return changeMail(j.old, ev) },
-	})
-	a.db.Exec(`DELETE FROM change_outbox WHERE delivery=? AND EXISTS(
+		after: func() {
+			a.db.Exec(`DELETE FROM change_outbox WHERE delivery=? AND EXISTS(
         SELECT 1 FROM deliveries WHERE id=delivery AND (done=1 OR attempts>=3))`, j.key)
+		},
+	}
 }

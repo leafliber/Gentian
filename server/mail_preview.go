@@ -18,7 +18,8 @@ func mailSamples(origin string) ([]mailSample, error) {
 	start := time.Date(2027, 1, 6, 10, 0, 0, 0, cn)
 	end := start.AddDate(0, 0, 12).Add(2 * time.Hour)
 	ev := Event{ID: "sample", Game: "ys", Kind: "event", Title: "风之歌与花之名", Brief: "完成限时挑战，收集庆典花券，前往活动商店兑换奖励。", Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339)}
-	banner := Event{ID: "sample", Game: "ak", Kind: "banner", Title: "现实之上六百米 · 复刻寻访", End: end.Format(time.RFC3339)}
+	closing := start.Add(time.Hour)
+	banner := Event{ID: "sample", Game: "ak", Kind: "banner", Title: "现实之上六百米 · 复刻寻访", End: closing.Format(time.RFC3339)}
 	live := Event{ID: "sample", Game: "zzz", Kind: "live", Title: "新版本前瞻特别节目"}
 	version := Event{ID: "sample", Game: "sr", Kind: "version", Title: "新版本更新维护"}
 	old, cancelled, pending := ev, ev, ev
@@ -29,14 +30,21 @@ func mailSamples(origin string) ([]mailSample, error) {
 		{Game: "sr", Title: "每日实训", End: start.Add(18 * time.Hour).Unix()},
 		{Game: "ak", Title: "每周任务", End: start.AddDate(0, 0, 5).Add(-6 * time.Hour).Unix()},
 	}
-	drop := codeDrop{Game: "ww", Version: "3.2", End: end.Format(time.RFC3339)}
+	drop := codeDrop{Game: "ww", Version: "3.2", End: start.Add(14 * time.Hour).Format(time.RFC3339)}
 	codes := []giftCode{{Value: "DEMO7TIDE01A", Reward: "星声 × 100"}, {Value: "DEMO7TIDE02B", Reward: "星声 × 100、贝币 × 20,000"}}
 	event := eventPath("sample")
+	digest := digestMail([]mailSection{
+		{scheduleMail(banner, due{closing, "结束"}), eventPath("sample-banner")},
+		{changeMail(old, ev), event},
+		{codesMail(drop, codes, false), eventPath("sample-codes")},
+		{tasksMail(tasks, routineSettings{}), "/subscriptions/tasks"},
+	})
 	samples := []struct {
 		name, path string
 		m          mailContent
 	}{
-		{"活动截止", event, scheduleMail(banner, due{end, "结束"})},
+		{"订阅汇总", "", digest},
+		{"活动截止", event, scheduleMail(banner, due{closing, "结束"})},
 		{"活动开始", event, scheduleMail(ev, due{start, "开始"})},
 		{"前瞻开播", event, scheduleMail(live, due{start.Add(9*time.Hour + 30*time.Minute), "开始"})},
 		{"版本更新", event, scheduleMail(version, due{start.Add(-4 * time.Hour), "开始"})},

@@ -127,6 +127,11 @@ function detach(path: string) {
                   ? '邮件暂不可用，已保留开启偏好'
                   : '站点暂未启用邮件服务'
                 : me.email || '绑定邮箱后可开启'
+            }}</small>
+            <small v-if="me.smtp && me.email">{{
+              me.prefs.routine?.separate
+                ? '同一时间的提醒合并成一封邮件，周期任务仍分开发送。'
+                : '同一时间的订阅提醒合并成一封邮件。'
             }}</small></span
           >
           <input

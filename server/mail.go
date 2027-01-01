@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
 	"html/template"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,6 +34,15 @@ type mailContent struct {
 	Rows                          []mailLine
 	Codes                         []giftCode
 	Note, Action                  string
+	Items                         []mailSection
+	category                      string
+}
+
+// Each section keeps its own details and destination. Only the envelope,
+// branding and subscription management link are shared.
+type mailSection struct {
+	mailContent
+	Path string
 }
 
 type mailView struct {
@@ -76,7 +87,10 @@ func mailCopy(value string, limit int) string {
 func (m mailContent) render(origin, path string) (mailMessage, error) {
 	v := mailView{mailContent: m, Site: origin}
 	if path != "" {
-		v.Link, v.Manage = origin+path, origin+"/subscriptions"
+		v.Link = origin + path
+	}
+	if path != "" || len(m.Items) > 0 {
+		v.Manage = origin + "/subscriptions"
 	}
 	var html strings.Builder
 	if err := mailTemplate.Execute(&html, v); err != nil {
@@ -93,6 +107,26 @@ func (v mailView) text() string {
 		}
 	}
 	line("Gentian · " + v.Badge + "\n")
+	v.writeDetails(line)
+	for i, item := range v.Items {
+		line(fmt.Sprintf("\n%d. %s", i+1, item.Badge))
+		item.writeDetails(line)
+		line(item.Action)
+		line(v.Site + item.Path)
+	}
+	if v.Link != "" {
+		line("\n" + v.Action)
+		line(v.Link)
+	}
+	if v.Manage != "" {
+		line("\n管理订阅或关闭邮件提醒")
+		line(v.Manage)
+	}
+	line("\nGentian · " + v.Site)
+	return b.String()
+}
+
+func (v mailContent) writeDetails(line func(string)) {
 	line(v.Context)
 	line(v.Heading)
 	line(v.Intro)
@@ -122,14 +156,59 @@ func (v mailView) text() string {
 	if v.Note != "" {
 		line("\n" + v.Note)
 	}
-	if v.Link != "" {
-		line("\n" + v.Action)
-		line(v.Link)
-		line("\n管理订阅或关闭邮件提醒")
-		line(v.Manage)
+}
+
+func digestMail(items []mailSection) mailContent {
+	// Put deadlines, cancellations and earlier times first. Use the
+	// Beijing timestamps already formatted to the source's precision.
+	priority := func(item mailSection) int {
+		switch {
+		case item.Tone == "urgent":
+			return 0
+		case item.Highlight.Value != "":
+			return 1
+		default:
+			return 2
+		}
 	}
-	line("\nGentian · " + v.Site)
-	return b.String()
+	slices.SortStableFunc(items, func(a, b mailSection) int {
+		return cmp.Or(priority(a)-priority(b), cmp.Compare(a.Highlight.Value, b.Highlight.Value),
+			cmp.Compare(a.Context, b.Context), cmp.Compare(a.Heading, b.Heading), cmp.Compare(a.Path, b.Path))
+	})
+	// For an all-schedule digest, distinguish starts from deadlines.
+	// Codes and tasks can each contain a list, so count those as groups.
+	schedulesOnly := !slices.ContainsFunc(items, func(item mailSection) bool { return item.category != "日程" })
+	counts := make(map[string]int)
+	var groups []string
+	for i, item := range items {
+		label := "条" + item.category
+		switch item.category {
+		case "日程":
+			items[i].Note = ""
+			if schedulesOnly {
+				label = "条" + item.Badge
+			}
+		case "兑换码":
+			label = "组兑换码"
+		case "周期任务":
+			label = "组任务"
+		}
+		if counts[label] == 0 {
+			groups = append(groups, label)
+		}
+		counts[label]++
+	}
+	for i, label := range groups {
+		groups[i] = fmt.Sprintf("%d %s", counts[label], label)
+	}
+	title := fmt.Sprintf("%d 条订阅提醒", len(items))
+	summary := strings.Join(groups, " · ")
+	first := items[0]
+	return mailContent{
+		Subject: "Gentian · " + title + "｜" + summary,
+		Preview: mailCopy(first.Badge+" · "+first.Context+" "+first.Heading+"  "+first.Preview, 100),
+		Badge:   "订阅汇总", Heading: title, Intro: summary, Items: items,
+	}
 }
 
 func (a *App) sendMail(ctx context.Context, cfg smtpConfig, to, path string, content mailContent) error {
@@ -216,9 +295,10 @@ func scheduleMail(ev Event, d due) mailContent {
 		}
 	}
 	m := mailContent{
-		Subject: game + " · " + d.at.In(cn).Format("01/02 15:04") + " " + action + "｜" + name,
-		Preview: "北京时间 " + mailTime(d.at) + " " + action + "。可在 Gentian 查看完整日程。",
-		Badge:   "即将" + action, Tone: tone, Context: game + "  /  " + kind, Heading: name,
+		category: "日程",
+		Subject:  game + " · " + d.at.In(cn).Format("01/02 15:04") + " " + action + "｜" + name,
+		Preview:  "北京时间 " + mailTime(d.at) + " " + action + "。可在 Gentian 查看完整日程。",
+		Badge:    "即将" + action, Tone: tone, Context: game + "  /  " + kind, Heading: name,
 		Highlight: mailLine{action + "时间 · 北京时间", mailTime(d.at), detail},
 		Action:    "查看日程详情",
 	}
@@ -235,8 +315,9 @@ func changeMail(old, ev Event) mailContent {
 	game, reason := findGame(ev.Game).Name, changeReason(old, ev)
 	name := mailCopy(scheduleTitle(ev.Kind, ev.Title), 96)
 	m := mailContent{
-		Subject: game + " · " + reason + "｜" + name,
-		Badge:   reason, Context: game + "  /  订阅变动", Heading: name,
+		category: "变更",
+		Subject:  game + " · " + reason + "｜" + name,
+		Badge:    reason, Context: game + "  /  订阅变动", Heading: name,
 		Highlight: mailLine{Label: "最新安排 · 北京时间", Value: timeLabel(ev)},
 		Action:    "查看日程详情",
 	}
@@ -304,8 +385,9 @@ func tasksMail(group []occurrence, cfg routineSettings) mailContent {
 	}
 	title := fmt.Sprintf("还有 %d 项周期任务待完成", len(group))
 	m := mailContent{
-		Subject: "Gentian · " + title,
-		Badge:   "周期任务", Heading: title, Intro: "以下为本期截止时间，按" + zone + "显示。",
+		category: "周期任务",
+		Subject:  "Gentian · " + title,
+		Badge:    "周期任务", Heading: title, Intro: "以下为本期截止时间，按" + zone + "显示。",
 		Note: "勾选后本期不再提醒，下期自动重置。", Action: "打开任务清单",
 	}
 	for _, item := range group[:min(12, len(group))] {
@@ -331,7 +413,8 @@ func codesMail(d codeDrop, list []giftCode, ending bool) mailContent {
 	game := findGame(d.Game).Name
 	count := len(list)
 	m := mailContent{
-		Badge: "前瞻发码", Context: game + "  /  " + d.title(),
+		category: "兑换码",
+		Badge:    "前瞻发码", Context: game + "  /  " + d.title(),
 		Heading: fmt.Sprintf("新公布 %d 条兑换码", count), Action: "查看并标记兑换码",
 		Note: "复制到游戏内兑换，再回来标记进度。",
 	}

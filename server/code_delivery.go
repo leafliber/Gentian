@@ -165,7 +165,7 @@ func (a *App) pendingCodes(at int64) ([]codeJob, error) {
 const pruneCodeJobsSQL = `DELETE FROM code_jobs WHERE ready<? OR EXISTS (
  SELECT 1 FROM deliveries d WHERE d.id=code_jobs.id AND d.done=1)`
 
-func (a *App) dispatchCodes(ctx context.Context, all []target, at int64, enqueue enqueueDelivery) {
+func (a *App) dispatchCodes(ctx context.Context, all []target, at int64, collect collectDelivery) {
 	if _, err := a.db.Exec(pruneCodeJobsSQL, at-3600); err != nil {
 		return
 	}
@@ -186,7 +186,7 @@ func (a *App) dispatchCodes(ctx context.Context, all []target, at int64, enqueue
 			return
 		}
 		if dest, ok := byTarget[[2]string{j.uid, j.channel}]; ok {
-			enqueue(dest, j.key, func() { a.sendCodes(ctx, dest, j, at) })
+			collect(dest, deliveryCandidate{key: j.key, prepare: func() *notification { return a.codeNotification(dest, j, at) }})
 		}
 	}
 	drops, e := recentDrops(a.db, at)
@@ -217,45 +217,46 @@ func (a *App) dispatchCodes(ctx context.Context, all []target, at int64, enqueue
 			if d.Category == welfare {
 				key = digest(pack([]string{"welfare-end", d.Game, d.End, dest.uid, dest.id}))
 			}
-			enqueue(dest, key, func() { a.sendCodes(ctx, dest, codeJob{key: key, drop: d.ID}, at) })
+			collect(dest, deliveryCandidate{key: key, prepare: func() *notification {
+				return a.codeNotification(dest, codeJob{key: key, drop: d.ID}, at)
+			}})
 		}
 	}
 }
-func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
+func (a *App) codeNotification(t target, j codeJob, at int64) *notification {
 	at = max(at, now())
 	if j.ready != 0 && j.ready <= at-3600 {
-		return
+		return nil
 	}
 	var p Prefs
 	var raw string
 	if a.db.QueryRow("SELECT prefs FROM accounts WHERE id=? AND id NOT IN (SELECT uid FROM paused_notifications)", t.uid).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &p) != nil || t.id == "email" && !p.Email {
-		return
+		return nil
 	}
 	drops, e := loadDrops(a.db, "WHERE id=?", j.drop)
 	if e != nil || len(drops) != 1 {
-		return
+		return nil
 	}
 	d := drops[0]
 	if d.Category != "" {
-		a.sendRewardBatch(ctx, t, j, p, d, at)
-		return
+		return a.rewardNotification(t, j, p, d, at)
 	}
 	if !d.available(at) {
-		return
+		return nil
 	}
 	rule := p.dropPrefs(d)
 	ending := len(j.ids) == 0
 	if ending {
 		end, e := time.Parse(time.RFC3339, d.End)
 		if !rule.Deadline || e != nil || end.Unix()-at > 3600 || j.key != digest(pack([]string{"code-end", d.ID, d.End, t.uid, t.id})) {
-			return
+			return nil
 		}
 	} else if rule.Mode != "each" && !(rule.Mode == "first" && j.first) {
-		return
+		return nil
 	}
 	marks, e := a.codeMarks(t.uid)
 	if e != nil {
-		return
+		return nil
 	}
 	var list []giftCode
 	for _, c := range d.Codes {
@@ -265,7 +266,7 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 		list = append(list, c)
 	}
 	if len(list) == 0 {
-		return
+		return nil
 	}
 	title := findGame(d.Game).Name + " · " + d.codeTitle()
 	body := fmt.Sprintf("新公布 %d 条兑换码，打开查看并复制。", len(list))
@@ -273,10 +274,10 @@ func (a *App) sendCodes(ctx context.Context, t target, j codeJob, at int64) {
 	if ending {
 		body = fmt.Sprintf("还有 %d 条未标记，%s 截止（北京时间）。", len(list), strings.Replace(d.End[:16], "T", " ", 1))
 	}
-	a.deliver(ctx, t, j.key, notification{
+	return &notification{
 		path: eventPath(d.ID), title: title, body: body,
 		email: func() mailContent { return codesMail(d, list, ending) },
-	})
+	}
 }
 
 // Batch both origins together. The job references a real drop for its game,
@@ -336,7 +337,7 @@ func queueRewards(t *sql.Tx, fresh []codeDrop, at int64) error {
 	return nil
 }
 
-func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs, anchor codeDrop, at int64) {
+func (a *App) rewardNotification(t target, j codeJob, p Prefs, anchor codeDrop, at int64) *notification {
 	game := anchor.Game
 	ending := len(j.ids) == 0
 	var drops []codeDrop
@@ -344,22 +345,22 @@ func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs,
 	if ending {
 		end, err := time.Parse(time.RFC3339, anchor.End)
 		if err != nil || end.Unix()-at > 3600 || anchor.Category != welfare || !p.dropPrefs(anchor).Deadline || j.key != digest(pack([]string{"welfare-end", game, anchor.End, t.uid, t.id})) {
-			return
+			return nil
 		}
 		drops, e = loadDrops(a.db, `WHERE game=? AND json_extract(body,'$.category')=? AND json_extract(body,'$.end')=?`, game, welfare, anchor.End)
 	} else {
 		category, _, _ := strings.Cut(j.key, "-")
 		if category != permanent && category != welfare || p.categoryPrefs(game, "", category).Mode != "each" {
-			return
+			return nil
 		}
 		drops, e = loadDrops(a.db, `WHERE game=? AND json_extract(body,'$.category')=? AND json_extract(body,'$.codes[0].id') IN (SELECT value FROM json_each(?))`, game, category, pack(j.ids))
 	}
 	if e != nil {
-		return
+		return nil
 	}
 	marks, e := a.codeMarks(t.uid)
 	if e != nil {
-		return
+		return nil
 	}
 	var list []giftCode
 	var sources []codeSource
@@ -387,7 +388,7 @@ func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs,
 		sources = append(sources, d.Sources...)
 	}
 	if len(list) == 0 {
-		return
+		return nil
 	}
 	path := eventPath(first.ID)
 	if len(list) > 1 {
@@ -401,7 +402,7 @@ func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs,
 	if ending {
 		message = fmt.Sprintf("%s · 还有 %d 条未标记，%s 截止（北京时间）。", first.sourceLabel(), len(list), strings.Replace(first.End[:16], "T", " ", 1))
 	}
-	a.deliver(ctx, t, j.key, notification{
+	return &notification{
 		path: path, title: findGame(game).Name + " · " + first.codeTitle(),
 		body: message,
 		email: func() mailContent {
@@ -412,5 +413,5 @@ func (a *App) sendRewardBatch(ctx context.Context, t target, j codeJob, p Prefs,
 			}
 			return m
 		},
-	})
+	}
 }

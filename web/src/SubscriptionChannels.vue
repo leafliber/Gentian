@@ -72,7 +72,8 @@ function selectPush(event: Event) {
       <span
         >邮件通知<small>{{
           !me?.smtp ? '站点尚未开启邮件服务。' : me.email || '通过验证的邮箱接收提醒。'
-        }}</small></span
+        }}</small>
+        <small v-if="me?.smtp && mail">同一时间的日程和兑换码提醒会合并发送。</small></span
       >
       <input type="checkbox" class="switch" v-model="mail" :disabled="!me?.smtp" />
     </label>

@@ -147,7 +147,7 @@ func TestRewardBatchByCategory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.dispatchCodes(context.Background(), all, at+sec, deliverNow)
+		a.dispatchAt(context.Background(), all, time.Unix(at+sec, 0), deliverNow)
 	}
 	dispatch(61)
 	if len(sent) != 0 {
@@ -155,8 +155,13 @@ func TestRewardBatchByCategory(t *testing.T) {
 	}
 	dispatch(63)
 	dispatch(64)
-	if len(sent) != 4 || len(sent["welfare"]) != 1 || len(sent["permanent"]) != 1 || len(sent["both"]) != 2 || len(sent["marked"]) != 1 {
+	if len(sent) != 4 || len(sent["welfare"]) != 1 || len(sent["permanent"]) != 1 || len(sent["both"]) != 1 || len(sent["marked"]) != 1 {
 		t.Fatal(sent)
+	}
+	for _, part := range []string{"WIKIFOREVER", "OFFICIALFOREVER", "WIKI123", "POST123", "MULTIPLE", "/codes?category=permanent", "/codes?category=welfare"} {
+		if !strings.Contains(sent["both"][0], part) {
+			t.Fatalf("merged reward email missing %q: %s", part, sent["both"][0])
+		}
 	}
 	for id, parts := range map[string][]string{
 		"permanent": {"WIKIFOREVER", "OFFICIALFOREVER", "常驻兑换码", "社区整理", "官方发布"},
@@ -178,7 +183,7 @@ func TestRewardBatchByCategory(t *testing.T) {
 	}
 	dispatch(601)
 	dispatch(602)
-	if len(sent["welfare"]) != 2 || !strings.Contains(sent["welfare"][1], "POST123") || !strings.Contains(sent["welfare"][1], "WIKI123") || len(sent["both"]) != 2 {
+	if len(sent["welfare"]) != 2 || !strings.Contains(sent["welfare"][1], "POST123") || !strings.Contains(sent["welfare"][1], "WIKI123") || len(sent["both"]) != 1 {
 		t.Fatal("same deadline should be grouped", sent)
 	}
 	if !get("OLDGIFT").active(at+120*daySeconds) || get("MULTIPLE").active(at+4200) {

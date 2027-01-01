@@ -22,6 +22,11 @@
     .box{padding:16px!important}
     .detail{display:block!important;text-align:left!important;padding:3px 0 0!important;width:auto!important}
     .row-title{display:block!important;width:auto!important}
+    .item-title{font-size:18px!important;line-height:26px!important}
+    .item-context{display:block!important;margin:5px 0 0!important}
+    .item-time{display:block!important;margin-left:0!important}
+    .breakdown{font-size:13px!important;line-height:22px!important}
+    .item-link{padding:6px 0!important;margin:-6px 0!important}
   }
   @media (prefers-color-scheme:dark){
     .paper{background-color:#1d2232!important;border-color:#32394e!important}
@@ -44,7 +49,7 @@
 {{- if eq .Tone "urgent" -}}{{- $ink = "#a24110" -}}{{- $fill = "#fff2e6" -}}{{- end -}}
 {{- if eq .Tone "success" -}}{{- $ink = "#066953" -}}{{- $fill = "#e1f7ef" -}}{{- end -}}
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">{{.Preview}}</div>
-<div aria-hidden="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{if or .OTP .Codes}}&zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847;{{end}}</div>
+<div aria-hidden="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{if or .OTP .Codes .Items}}&zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847;{{end}}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr><td class="canvas" align="center" style="background-color:#f1f3fa;padding:36px 16px;">
 {{outlookStart}}
@@ -61,7 +66,7 @@
 <tr><td class="gutters" style="padding:27px 34px 32px;overflow-wrap:anywhere;word-break:break-word;">
   {{if .Context}}<p class="muted" style="margin:0 0 7px;font-size:14px;line-height:22px;color:#596380;font-weight:500;">{{.Context}}</p>{{end}}
   <h1 class="heading" style="margin:0;font-size:26px;line-height:36px;font-weight:700;letter-spacing:-.35px;color:#171e37;">{{.Heading}}</h1>
-  {{if .Intro}}<p class="muted" style="margin:10px 0 0;color:#4e5975;font-size:15px;line-height:25px;">{{.Intro}}</p>{{end}}
+  {{if .Intro}}<p class="muted{{if .Items}} breakdown{{end}}" style="margin:10px 0 0;color:#4e5975;font-size:15px;line-height:25px;">{{.Intro}}</p>{{end}}
   {{if .OTP}}
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
     <tr><td style="padding-top:22px;">
@@ -86,6 +91,56 @@
     </td></tr>
   </table>
   {{end}}
+  {{template "lists" .}}
+  {{range .Items}}
+    {{$color := "#464dcc"}}{{$bg := "#eff1ff"}}
+    {{if eq .Tone "urgent"}}{{$color = "#a24110"}}{{$bg = "#fff2e6"}}{{end}}
+    {{if eq .Tone "success"}}{{$color = "#066953"}}{{$bg = "#e1f7ef"}}{{end}}
+    <table class="line {{.Tone}}" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px;border-top:1px solid #e5e8f2;table-layout:fixed;">
+      <tr><td style="padding-top:20px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+          <tr>
+            <td style="font-size:13px;line-height:21px;overflow-wrap:anywhere;">
+              <span class="tinted accent" style="display:inline-block;padding:2px 9px;border-radius:7px;color:{{$color}};background-color:{{$bg}};font-size:12px;font-weight:600;">{{.Badge}}</span>
+              {{if .Context}}<span class="muted item-context" style="margin-left:6px;color:#596380;">{{.Context}}</span>{{end}}
+            </td>
+            <td align="right" valign="top" style="white-space:nowrap;padding-left:6px;">
+              <a class="link item-link" href="{{$.Site}}{{.Path}}" style="display:inline-block;line-height:25px;font-size:13px;font-weight:600;color:#464dcc;text-decoration:none;">{{.Action}} &#8594;</a>
+            </td>
+          </tr>
+        </table>
+        <h2 class="ink item-title" style="margin:10px 0 0;font-size:19px;font-weight:700;line-height:28px;color:#171e37;">{{.Heading}}</h2>
+        {{if .Highlight.Value}}
+        <div class="muted" style="margin-top:6px;font-size:13px;line-height:23px;color:#596380;">
+          {{.Highlight.Label}}<span class="accent item-time" style="margin-left:10px;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;color:{{$color}};">{{.Highlight.Value}}</span>
+          {{if .Highlight.Detail}}<div>{{.Highlight.Detail}}</div>{{end}}
+          {{if .Previous}}<div>原安排　{{range $i,$date := .Previous}}{{if $i}} 至 {{end}}<s style="display:inline-block;">{{$date}}</s>{{end}}</div>{{end}}
+        </div>
+        {{end}}
+        {{if .Intro}}<p class="muted" style="margin:6px 0 0;font-size:14px;line-height:22px;color:#515c7b;">{{.Intro}}</p>{{end}}
+        {{template "lists" .}}
+        {{if .Note}}<p class="muted" style="margin:10px 0 0;font-size:13px;line-height:21px;color:#626b82;">{{.Note}}</p>{{end}}
+      </td></tr>
+    </table>
+  {{end}}
+  {{if .Note}}<p class="muted" style="margin:18px 0 0;font-size:14px;line-height:23px;color:#626b82;">{{.Note}}</p>{{end}}
+  {{if .Action}}
+  <table class="button" role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px;">
+    <tr><td align="center" bgcolor="#5058d5" style="border-radius:10px;mso-padding-alt:13px 23px;"><a {{if .Link}}href="{{.Link}}"{{end}} style="display:block;text-decoration:none;font-size:15px;font-weight:600;color:#ffffff;line-height:22px;padding:13px 23px;">{{.Action}}　&#8594;</a></td></tr>
+  </table>
+  {{end}}
+</td></tr>
+</table>
+{{outlookEnd}}
+<div class="muted" style="max-width:520px;text-align:center;margin:18px auto 0;color:#636d88;font-size:12px;line-height:22px;overflow-wrap:anywhere;">
+  {{if .Manage}}你已开启 Gentian 邮件提醒。<a class="link" href="{{.Manage}}" style="text-decoration:underline;color:#454dc6;">管理订阅或关闭提醒</a><br>{{end}}
+  Gentian &nbsp;·&nbsp; {{.Site}}
+</div>
+</td></tr>
+</table>
+</body>
+</html>
+{{define "lists"}}
   {{if .Rows}}
   <table class="line" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:18px;border-bottom:1px solid #e5e8f2;table-layout:fixed;">
     {{range .Rows}}
@@ -115,20 +170,4 @@
     {{end}}
   </table>
   {{end}}
-  {{if .Note}}<p class="muted" style="margin:18px 0 0;font-size:14px;line-height:23px;color:#626b82;">{{.Note}}</p>{{end}}
-  {{if .Action}}
-  <table class="button" role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px;">
-    <tr><td align="center" bgcolor="#5058d5" style="border-radius:10px;mso-padding-alt:13px 23px;"><a {{if .Link}}href="{{.Link}}"{{end}} style="display:block;text-decoration:none;font-size:15px;font-weight:600;color:#ffffff;line-height:22px;padding:13px 23px;">{{.Action}}　&#8594;</a></td></tr>
-  </table>
-  {{end}}
-</td></tr>
-</table>
-{{outlookEnd}}
-<div class="muted" style="max-width:520px;text-align:center;margin:18px auto 0;color:#636d88;font-size:12px;line-height:22px;overflow-wrap:anywhere;">
-  {{if .Action}}你已开启 Gentian 邮件提醒。<a class="link" {{if .Manage}}href="{{.Manage}}"{{end}} style="text-decoration:underline;color:#454dc6;">管理订阅或关闭提醒</a><br>{{end}}
-  Gentian &nbsp;·&nbsp; {{.Site}}
-</div>
-</td></tr>
-</table>
-</body>
-</html>
+{{end}}

@@ -124,7 +124,7 @@ func TestMailPrivacyAndPreview(t *testing.T) {
 	}
 	res := call(a, "GET", "admin/smtp/preview", "", a.admin)
 	var samples []mailSample
-	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &samples) != nil || len(samples) != 16 {
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &samples) != nil || len(samples) != 17 {
 		t.Fatal("missing samples", res.Code, len(samples))
 	}
 	for _, secret := range []string{c.User, c.Password, c.Host, a.admin} {
@@ -138,6 +138,9 @@ func TestMailPrivacyAndPreview(t *testing.T) {
 			t.Fatal("invalid sample", s.Name)
 		}
 		names[s.Name] = true
+	}
+	if !names["订阅汇总"] {
+		t.Fatal("missing digest preview")
 	}
 }
 
@@ -197,6 +200,34 @@ func TestMailContentByPurpose(t *testing.T) {
 	for _, body := range []string{m.Text, m.HTML} {
 		if !strings.Contains(body, "14 项") || !strings.Contains(body, "另有 2 项") || !strings.Contains(body, mailOrigin+"/subscriptions/tasks") {
 			t.Fatal("task overflow missing count or link")
+		}
+	}
+}
+
+func TestMailDigestDetails(t *testing.T) {
+	at := time.Date(2027, 1, 3, 12, 0, 0, 0, cn)
+	first := Event{Game: "ys", Kind: "event", Title: "春日挑战 <img src=x>", End: at.Format(time.RFC3339)}
+	second := Event{Game: "ak", Kind: "banner", Title: "复刻寻访"}
+	build := func() []mailSection {
+		return []mailSection{
+			{scheduleMail(second, due{at.Add(-time.Minute), "开始"}), eventPath("second")},
+			{scheduleMail(first, due{at, "结束"}), eventPath("first")},
+		}
+	}
+	m := rendered(t, digestMail(build()), "")
+	if !strings.Contains(m.Subject, "1 条即将截止 · 1 条即将开始") ||
+		!strings.HasPrefix(m.Preview, "即将截止") || strings.Count(m.HTML, "<img") != 1 ||
+		strings.Count(m.HTML, "href=") != 3 || strings.Count(m.HTML, "cid:") != 1 {
+		t.Fatal("wrong summary, unsafe title or repeated layout", m.Subject, m.Preview)
+	}
+	tasks := tasksMail([]occurrence{{Game: "sr", Title: "每日实训", End: at.Unix()}}, routineSettings{Zone: "America/Los_Angeles"})
+	m = rendered(t, digestMail(append(build(), mailSection{tasks, "/subscriptions/tasks"})), "")
+	for _, body := range []string{m.Text, m.HTML} {
+		for _, part := range []string{"北京时间", "2027-01-03 12:00", "America/Los_Angeles", "01/02 20:00",
+			mailOrigin + eventPath("first"), mailOrigin + eventPath("second"), mailOrigin + "/subscriptions/tasks"} {
+			if !strings.Contains(body, part) {
+				t.Fatal("missing digest detail", part)
+			}
 		}
 	}
 }

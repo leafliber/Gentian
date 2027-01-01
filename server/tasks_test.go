@@ -162,13 +162,13 @@ func TestTaskDispatchRechecksAndDeduplicates(t *testing.T) {
 		}
 	}
 	for range 2 {
-		a.dispatchTasks(context.Background(), all, at, deliverNow)
+		a.dispatchAt(context.Background(), all, at, deliverNow)
 	}
 	if len(bodies) != 1 || strings.Contains(bodies[0], "明日方舟") || !strings.Contains(bodies[0], "2 项") || !strings.Contains(bodies[0], "/subscriptions/tasks") {
 		t.Fatal(bodies)
 	}
 	storageExec(t, a.db, "UPDATE accounts SET prefs='{}'")
-	a.dispatchTasks(context.Background(), all, at.AddDate(0, 0, 1), deliverNow)
+	a.dispatchAt(context.Background(), all, at.AddDate(0, 0, 1), deliverNow)
 	if len(bodies) != 1 {
 		t.Fatal("late unsubscribe")
 	}
